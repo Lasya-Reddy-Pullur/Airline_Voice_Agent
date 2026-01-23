@@ -1,9 +1,9 @@
 /**
- * Call Control Component - Start/End call button
+ * Call Control Component - Modern SaaS-style Start/End call button
  */
 
 import { Phone, PhoneOff } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 interface CallControlProps {
@@ -13,25 +13,30 @@ interface CallControlProps {
 
 export function CallControl({ isActive, onClick }: CallControlProps) {
     return (
-        <section className="pt-2">
-            <Button
+        <section className="flex justify-center pt-4">
+            <motion.button
                 onClick={onClick}
                 className={cn(
-                    "w-full flex items-center justify-center gap-3 py-6 px-6 rounded-[14px] text-base font-semibold transition-all duration-300",
+                    "flex items-center justify-center gap-3 py-4 px-8 rounded-full text-base font-semibold transition-all duration-300",
                     isActive
-                        ? "bg-gradient-to-br from-red-500 to-red-600 shadow-[0_4px_15px_rgba(220,38,38,0.4)] hover:shadow-[0_6px_20px_rgba(220,38,38,0.5)]"
-                        : "bg-gradient-to-br from-purple-500 to-purple-400 shadow-[0_4px_15px_rgba(168,85,247,0.3)] hover:shadow-[0_6px_20px_rgba(168,85,247,0.4)] hover:-translate-y-0.5"
+                        ? "bg-red-500 text-white shadow-lg shadow-red-200 hover:bg-red-600"
+                        : "bg-blue-600 text-white shadow-lg shadow-blue-200 hover:bg-blue-700"
                 )}
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
             >
-                <div className="flex">
-                    {isActive ? (
-                        <PhoneOff className="w-[22px] h-[22px]" />
-                    ) : (
-                        <Phone className="w-[22px] h-[22px]" />
-                    )}
-                </div>
-                <span>{isActive ? 'End Call' : 'Start Conversation'}</span>
-            </Button>
+                {isActive ? (
+                    <>
+                        <PhoneOff className="w-5 h-5" />
+                        <span>End Call</span>
+                    </>
+                ) : (
+                    <>
+                        <Phone className="w-5 h-5" />
+                        <span>Start Conversation</span>
+                    </>
+                )}
+            </motion.button>
         </section>
     );
 }

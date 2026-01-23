@@ -1,32 +1,28 @@
 /**
- * Header Component - App branding with logo
+ * Header Component - Modern SaaS-style header with badge
  */
+
+import { Sparkles } from 'lucide-react';
 
 export function Header() {
     return (
-        <header className="py-5 px-6 flex justify-center bg-background border-b border-border">
-            <div className="flex items-center gap-3">
-                {/* Logo SVG */}
-                <svg className="w-[42px] h-[42px]" viewBox="0 0 48 48" fill="none">
-                    <circle cx="24" cy="24" r="20" fill="url(#logoGradient)" />
-                    <path d="M16 24L24 18L32 24L24 30L16 24Z" fill="white" opacity="0.9" />
-                    <defs>
-                        <linearGradient id="logoGradient" x1="4" y1="4" x2="44" y2="44">
-                            <stop offset="0%" stopColor="#a855f7" />
-                            <stop offset="100%" stopColor="#06b6d4" />
-                        </linearGradient>
-                    </defs>
-                </svg>
-
-                <div className="flex flex-col">
-                    <span className="text-xl font-bold text-foreground tracking-tight">
-                        Brilyant Airlines
-                    </span>
-                    <span className="text-[0.7rem] font-medium text-muted-foreground uppercase tracking-widest">
-                        Voice Assistant
-                    </span>
-                </div>
+        <header className="text-center mb-12">
+            {/* Badge */}
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 rounded-full px-4 py-2 mb-6">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+                <span className="text-sm font-medium text-blue-700">AI Voice Assistant</span>
             </div>
+
+            {/* Title */}
+            <h1 className="text-5xl lg:text-6xl font-bold text-gray-900 mb-4">
+                Welcome to
+                <span className="text-blue-600"> Brilyant Airlines</span>
+            </h1>
+
+            {/* Subtitle */}
+            <p className="text-xl text-gray-600 max-w-2xl mx-auto">
+                Experience seamless travel assistance with our AI-powered voice agent, available 24/7 to help with bookings, inquiries, and more.
+            </p>
         </header>
     );
 }

@@ -1,40 +1,47 @@
-/**
- * Voice Assistant Page - Main page component integrating all voice assistant features
- */
-
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { Header, VoiceOrb, ResponseCard, InputSection, CallControl } from '@/components/voice-assistant';
+import { VoiceOrb, ResponseCard } from '@/components/voice-assistant';
 import { useVoiceEngine } from '@/hooks/useVoiceEngine';
 import { sendChatMessage } from '@/services/api';
+import { Card } from '@/components/ui/card';
+import { Iphone17Pro } from '@/components/ui/iphone-17-pro';
+import { Wifi, Signal, Mic, Phone, Volume2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { cn } from '@/lib/utils';
 
 type AppState = 'idle' | 'active' | 'listening' | 'speaking' | 'processing';
-
-// Define the return type of useVoiceEngine
 type VoiceEngineReturn = ReturnType<typeof useVoiceEngine>;
 
 export function VoiceAssistantPage() {
     const [appState, setAppState] = useState<AppState>('idle');
-    const [responseText, setResponseText] = useState('Click the orb to start a conversation');
+    const [responseText, setResponseText] = useState('Click the button below to start a conversation');
     const [orbStatus, setOrbStatus] = useState('Tap to start');
     const [inputValue, setInputValue] = useState('');
     const [sessionId, setSessionId] = useState<string | null>(null);
+    const [isMuted, setIsMuted] = useState(false);
+    const [isSpeakerOn, setIsSpeakerOn] = useState(true);
 
     const isCallActiveRef = useRef(false);
     const isProcessingRef = useRef(false);
     const typewriterRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const processMessageRef = useRef<((text: string) => Promise<void>) | null>(null);
-
-    // Voice engine instance ref
     const voiceEngineRef = useRef<VoiceEngineReturn | null>(null);
 
     const onVoiceResult = useCallback((text: string, isFinal: boolean) => {
+        if (isMuted) {
+            console.log("Speech ignored - muted");
+            return;
+        }
+
+        if (text.trim()) {
+            setInputValue(text);
+        }
+
         if (isFinal && text.trim() && isCallActiveRef.current) {
             processMessageRef.current?.(text.trim());
         } else if (!isFinal) {
-            setInputValue(text);
             setOrbStatus('Listening...');
         }
-    }, []);
+    }, [isMuted]);
 
     const onVoiceStart = useCallback(() => {
         setAppState('listening');
@@ -43,8 +50,6 @@ export function VoiceAssistantPage() {
 
     const onVoiceEnd = useCallback(() => {
         setAppState(prev => prev === 'listening' ? 'active' : prev);
-
-        // Auto-restart listening if call is active
         if (isCallActiveRef.current && !isProcessingRef.current && !voiceEngineRef.current?.isSpeaking) {
             setTimeout(() => {
                 if (isCallActiveRef.current && !isProcessingRef.current) {
@@ -67,90 +72,84 @@ export function VoiceAssistantPage() {
         onError: onVoiceError,
     });
 
-    // Keep voice engine ref updated
     useEffect(() => {
         voiceEngineRef.current = voiceEngine;
     }, [voiceEngine]);
 
-    // Cleanup typewriter on unmount
     useEffect(() => {
         return () => {
-            if (typewriterRef.current) {
-                clearInterval(typewriterRef.current);
-            }
+            if (typewriterRef.current) clearInterval(typewriterRef.current);
         };
     }, []);
 
-    const generateSessionId = () => {
-        return 'session_' + Date.now();
-    };
+    const generateSessionId = () => 'session_' + Date.now();
 
     const typeWriter = (text: string, callback?: () => void) => {
-        if (typewriterRef.current) {
-            clearInterval(typewriterRef.current);
-        }
-
+        if (typewriterRef.current) clearInterval(typewriterRef.current);
+        const cleanText = text.trim();
         setResponseText('');
         let i = 0;
-        const speed = 50;
 
         typewriterRef.current = setInterval(() => {
-            if (i < text.length) {
-                setResponseText(prev => prev + text.charAt(i));
+            if (i < cleanText.length) {
+                const char = cleanText.charAt(i);
+                setResponseText(prev => prev + char);
                 i++;
             } else {
-                if (typewriterRef.current) {
-                    clearInterval(typewriterRef.current);
-                }
+                if (typewriterRef.current) clearInterval(typewriterRef.current);
                 callback?.();
             }
-        }, speed);
+        }, 50);
     };
 
     const endCall = useCallback((statusMsg?: string) => {
         isCallActiveRef.current = false;
         isProcessingRef.current = false;
-        setSessionId(null);
 
+        // Stop typewriter immediately
+        if (typewriterRef.current) {
+            clearInterval(typewriterRef.current);
+            typewriterRef.current = null;
+        }
+
+        setSessionId(null);
         voiceEngineRef.current?.stopListening();
         voiceEngineRef.current?.stopSpeaking();
 
         setAppState('idle');
-
         const finalMsg = statusMsg || 'Call ended';
         setOrbStatus(finalMsg);
         setResponseText(finalMsg);
+        setInputValue(''); // Also clear input value
 
         setTimeout(() => {
             if (!isCallActiveRef.current) {
                 setOrbStatus('Tap to start');
-                setResponseText('Click the orb to start a conversation');
+                setResponseText('Click the button below to start a conversation');
             }
         }, 2000);
     }, []);
 
     const processMessage = useCallback(async (text: string) => {
         if (isProcessingRef.current || !text || !sessionId) return;
-
         isProcessingRef.current = true;
         voiceEngineRef.current?.stopListening();
         setAppState('processing');
         setOrbStatus('Processing...');
-
         try {
             const data = await sendChatMessage(sessionId, text);
-
-            if (data.response) {
+            if (data.response && isCallActiveRef.current) {
                 typeWriter(data.response);
                 setInputValue('');
                 setOrbStatus('Speaking...');
                 setAppState('speaking');
-
                 await voiceEngineRef.current?.speak(data.response, 'female');
+
+                // If call was ended while speaking, don't continue
+                if (!isCallActiveRef.current) return;
 
                 setAppState('active');
                 isProcessingRef.current = false;
-
                 if (isCallActiveRef.current && data.state !== 'completed' && data.state !== 'connecting') {
                     setOrbStatus('Listening...');
                     voiceEngineRef.current?.startListening();
@@ -169,7 +168,6 @@ export function VoiceAssistantPage() {
             console.error('Chat error:', error);
             setResponseText("I'm sorry, I'm having trouble. Please try again.");
             isProcessingRef.current = false;
-
             if (isCallActiveRef.current) {
                 setOrbStatus('Listening...');
                 voiceEngineRef.current?.startListening();
@@ -177,7 +175,6 @@ export function VoiceAssistantPage() {
         }
     }, [sessionId, endCall]);
 
-    // Keep processMessage ref updated
     useEffect(() => {
         processMessageRef.current = processMessage;
     }, [processMessage]);
@@ -187,28 +184,24 @@ export function VoiceAssistantPage() {
         isProcessingRef.current = true;
         const newSessionId = generateSessionId();
         setSessionId(newSessionId);
-
         setAppState('active');
         setOrbStatus('Connecting...');
         setInputValue('');
-
         try {
-            // Play ringback and fetch in parallel
             const [, data] = await Promise.all([
                 voiceEngineRef.current?.playRingbackTone(),
                 sendChatMessage(newSessionId, undefined, true)
             ]);
-
             typeWriter(data.response);
             setOrbStatus('Speaking...');
             setAppState('speaking');
-            setInputValue('');
-
             await voiceEngineRef.current?.speak(data.response, 'female');
+
+            // If call was ended while speaking, don't continue
+            if (!isCallActiveRef.current) return;
 
             setAppState('active');
             isProcessingRef.current = false;
-
             if (isCallActiveRef.current) {
                 setOrbStatus('Listening...');
                 voiceEngineRef.current?.startListening();
@@ -216,11 +209,16 @@ export function VoiceAssistantPage() {
         } catch (error) {
             console.error('Start error:', error);
             const fallback = "Hello, welcome to Brilyant Airlines. How may I help you?";
+
+            // Re-check call status before fallback
+            if (!isCallActiveRef.current) return;
+
             typeWriter(fallback);
-
             await voiceEngineRef.current?.speak(fallback, 'female');
-            isProcessingRef.current = false;
 
+            if (!isCallActiveRef.current) return;
+
+            isProcessingRef.current = false;
             if (isCallActiveRef.current) {
                 setOrbStatus('Listening...');
                 voiceEngineRef.current?.startListening();
@@ -229,71 +227,123 @@ export function VoiceAssistantPage() {
     }, []);
 
     const toggleCall = useCallback(() => {
-        if (isCallActiveRef.current) {
-            endCall();
-        } else {
-            startCall();
-        }
+        if (isCallActiveRef.current) endCall();
+        else startCall();
     }, [endCall, startCall]);
 
-    const handleSendText = useCallback(() => {
-        const text = inputValue.trim();
-        if (!text || !isCallActiveRef.current) return;
-
-        setInputValue('');
-        processMessage(text);
-    }, [inputValue, processMessage]);
-
-    const handleMicDown = useCallback(() => {
-        if (!isCallActiveRef.current || isProcessingRef.current) return;
-        voiceEngineRef.current?.stopSpeaking();
-        voiceEngineRef.current?.startListening();
+    const toggleMute = useCallback(() => {
+        setIsMuted(prev => !prev);
     }, []);
-
-    const handleMicUp = useCallback(() => {
-        // Silence detector handles this
-    }, []);
-
-    const handleOrbClick = useCallback(() => {
-        if (!isCallActiveRef.current) {
-            toggleCall();
-        }
-    }, [toggleCall]);
 
     const isActive = appState !== 'idle';
     const isListening = appState === 'listening' || voiceEngine.isListening;
     const isSpeaking = appState === 'speaking' || voiceEngine.isSpeaking;
 
     return (
-        <div className="min-h-screen flex flex-col max-w-[480px] mx-auto bg-background relative">
-            <Header />
+        <div className="min-h-screen flex justify-center items-center bg-gray-50/50 p-4">
+            <Card className="flex max-w-[1024px] flex-row justify-between items-center p-12 bg-white/80 backdrop-blur-sm border-gray-200/50 shadow-2xl rounded-[40px]">
+                {/* Left: Response Card */}
+                <div className="flex flex-col gap-6 max-w-[60%] w-full">
+                    <ResponseCard
+                        text={responseText}
+                        userInput={inputValue}
+                    />
+                </div>
 
-            <main className="flex-1 flex flex-col p-6 gap-8">
-                <VoiceOrb
-                    status={orbStatus}
-                    isActive={isActive}
-                    isListening={isListening}
-                    isSpeaking={isSpeaking}
-                    onClick={handleOrbClick}
-                />
+                {/* Right: iPhone UI */}
+                <div className="flex justify-center items-center max-w-[40%] w-full">
+                    <Iphone17Pro width={380} height={550}>
+                        <div className="relative flex flex-col h-full bg-white font-sans text-gray-900 overflow-hidden">
+                            {/* StatusBar */}
+                            <div className="flex justify-between items-center px-8 pt-6 pb-2">
+                                <span className="text-sm font-semibold">9:41</span>
+                                <div className="flex gap-1.5 items-center">
+                                    <Signal size={14} strokeWidth={2.5} />
+                                    <Wifi size={14} strokeWidth={2.5} />
+                                    <div className="w-5 h-2.5 border border-gray-400 rounded-sm relative ml-0.5">
+                                        <div className="absolute inset-px bg-gray-900 rounded-[px]" style={{ width: '60%' }} />
+                                    </div>
+                                </div>
+                            </div>
 
-                <ResponseCard text={responseText} />
+                            {/* Contact Header */}
+                            <div className="flex flex-col items-center mt-20 mb-0">
+                                <span className="text-[12px] font-bold text-gray-400 tracking-widest uppercase mb-1">AT&T</span>
+                                <span className="text-lg font-medium tracking-tight text-gray-800">+1 (803) 573-8363</span>
+                            </div>
 
-                <InputSection
-                    isActive={isActive}
-                    isListening={isListening}
-                    value={inputValue}
-                    onChange={setInputValue}
-                    onSend={handleSendText}
-                    onMicDown={handleMicDown}
-                    onMicUp={handleMicUp}
-                />
+                            {/* Main Content Area */}
+                            <div className="flex-1 flex flex-col items-center justify-center">
+                                <VoiceOrb
+                                    isActive={isActive}
+                                    onClick={() => !isActive && toggleCall()}
+                                />
 
-                <CallControl
-                    isActive={isActive}
-                    onClick={toggleCall}
-                />
-            </main>
+                                <div className="mt-12 flex flex-col items-center gap-1">
+                                    <h3 className="text-3xl font-bold tracking-tight text-[#111827]">
+                                        ***** Airlines
+                                    </h3>
+                                    <p className="text-lg font-medium text-gray-400">
+                                        AI Voice Agent
+                                    </p>
+
+                                    <AnimatePresence>
+                                        {isActive && (
+                                            <motion.div
+                                                initial={{ opacity: 0, scale: 0.9 }}
+                                                animate={{ opacity: 1, scale: 1 }}
+                                                exit={{ opacity: 0, scale: 0.9 }}
+                                                className="flex items-center gap-2 mt-2 text-[#22C55E] font-medium text-lg"
+                                            >
+                                                <div className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse" />
+                                                {isSpeaking ? 'Speaking...' : isListening ? 'Listening...' : orbStatus}
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                </div>
+                            </div>
+
+                            {/* Bottom Controls */}
+                            <div className="pb-12 px-10 flex items-center justify-between">
+                                <button
+                                    onClick={() => setIsSpeakerOn(!isSpeakerOn)}
+                                    className={cn(
+                                        "w-14 h-14 rounded-full flex items-center justify-center transition-all duration-300",
+                                        isSpeakerOn ? "bg-gray-100 text-gray-900" : "bg-gray-50 text-gray-400"
+                                    )}
+                                >
+                                    <Volume2 size={22} />
+                                </button>
+
+                                <button
+                                    onClick={toggleCall}
+                                    className={cn(
+                                        "w-20 h-20 rounded-full flex items-center justify-center shadow-2xl transition-all duration-500 transform hover:scale-105 active:scale-95",
+                                        isActive ? "bg-[#FF3B30] rotate-135" : "bg-[#34C759]"
+                                    )}
+                                >
+                                    <Phone size={32} fill="white" className="text-white" />
+                                </button>
+
+                                <button
+                                    onClick={toggleMute}
+                                    className={cn(
+                                        "w-14 h-14 rounded-full flex items-center justify-center transition-all duration-300",
+                                        isMuted ? "bg-red-50 text-red-500" : "bg-gray-100 text-gray-900"
+                                    )}
+                                >
+                                    <Mic size={22} fill={isMuted ? "currentColor" : "none"} />
+                                </button>
+                            </div>
+
+                            {/* Home Indicator */}
+                            <div className="flex justify-center pb-2">
+                                <div className="w-32 h-1 bg-gray-200 rounded-full" />
+                            </div>
+                        </div>
+                    </Iphone17Pro>
+                </div>
+            </Card>
         </div>
     );
 }

@@ -108,6 +108,7 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
   const maleVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finalTranscriptRef = useRef<string>("");
+  const audioContextRef = useRef<AudioContext | null>(null);
   const callbacksRef = useRef(callbacks);
 
   // Keep callbacks ref updated
@@ -260,16 +261,19 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
   }, [initVoices]);
 
   const startListening = useCallback(() => {
-    if (recognitionRef.current && !state.isListening && !state.isSpeaking) {
+    if (recognitionRef.current) {
       try {
+        // We try to start; if it's already started, it will throw an error we can ignore
         recognitionRef.current.start();
+        console.log("Speech recognition started");
         return true;
       } catch {
+        // recognition already started or other error
         return false;
       }
     }
     return false;
-  }, [state.isListening, state.isSpeaking]);
+  }, []);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
@@ -335,6 +339,10 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
     if (synthesisRef.current) {
       synthesisRef.current.cancel();
     }
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
     setState((prev) => ({ ...prev, isSpeaking: false }));
   }, []);
 
@@ -349,6 +357,8 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
         }
 
         const ctx = new AudioContextClass();
+        audioContextRef.current = ctx;
+
         const oscillator1 = ctx.createOscillator();
         const oscillator2 = ctx.createOscillator();
         const gainNode = ctx.createGain();
@@ -379,9 +389,12 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
 
         // Stop after 2 seconds
         setTimeout(() => {
-          oscillator1.stop();
-          oscillator2.stop();
-          ctx.close();
+          if (audioContextRef.current === ctx) {
+            oscillator1.stop();
+            oscillator2.stop();
+            ctx.close().catch(() => {});
+            audioContextRef.current = null;
+          }
           resolve();
         }, 2000);
       } catch (error) {
