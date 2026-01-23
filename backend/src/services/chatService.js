@@ -1,179 +1,18 @@
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-const fs = require('fs');
+/**
+ * Chat Service
+ * Main business logic for conversation handling
+ */
 
-const app = express();
-const PORT = process.env.PORT || 3000;
+const { STATES, SERVICE_KEYWORDS, PRICING } = require('../config/constants');
+const { isPositive, isNegative, extractPNR, extractName, generateLast4Digits, extractWeight } = require('../utils/helpers');
+const bookingService = require('./bookingService');
 
-app.use(cors());
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
-
-// Load data
-const loadData = (filename) => {
-    const filePath = path.join(__dirname, 'data', filename);
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-};
-
-const bookingsData = loadData('bookings.json');
-
-// Session storage
-const sessions = new Map();
-
-// Conversation states
-const STATES = {
-    GREETING: 'greeting',
-    WAITING_NAME: 'waiting_name',
-    WAITING_SERVICE_CHOICE: 'waiting_service_choice',
-    WAITING_PNR: 'waiting_pnr',
-    CONFIRMING_FLIGHT: 'confirming_flight',
-    SEAT_TYPE: 'seat_type',
-    SEAT_CONFIRM: 'seat_confirm',
-    BAGGAGE_AMOUNT: 'baggage_amount',
-    BAGGAGE_CONFIRM: 'baggage_confirm',
-    PRIORITY_CONFIRM: 'priority_confirm',
-    WHEELCHAIR_NAME: 'wheelchair_name',
-    WHEELCHAIR_TYPE: 'wheelchair_type',
-    PET_DETAILS: 'pet_details',
-    VERIFY_PHONE: 'verify_phone',
-    WHATSAPP_CONFIRM: 'whatsapp_confirm',
-    TRANSFER: 'transfer',
-    CONNECTING: 'connecting',
-    COMPLETED: 'completed'
-};
-
-// Available services
-const KNOWN_SERVICES = ['seat', 'baggage', 'priority', 'wheelchair', 'pet'];
-
-// Create new session
-function createSession() {
-    return {
-        state: STATES.GREETING,
-        customerName: null,
-        pnr: null,
-        booking: null,
-        requestedServices: [],
-        currentServiceIndex: 0,
-        completedServices: [],
-        pendingData: {},
-        unknownRequests: []
-    };
-}
-
-// User Simulator Endpoint
-app.post('/api/simulate-user', (req, res) => {
-    const { sessionId } = req.body;
-    const session = sessions.get(sessionId);
-
-    if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-    }
-
-    let userMessage = "";
-
-    switch (session.state) {
-        case STATES.WAITING_NAME:
-            userMessage = "Hi, this is Rahul speaking.";
-            break;
-
-        case STATES.WAITING_SERVICE_CHOICE:
-            userMessage = "My PNR is ABC123. I'd like to select a seat, add extra baggage, get priority check-in, arrange a wheelchair for my mother, and travel with my pet dog.";
-            break;
-
-        case STATES.WAITING_PNR:
-            userMessage = "My PNR is ABC123.";
-            break;
-
-        case STATES.CONFIRMING_FLIGHT:
-            userMessage = "Yes, that is correct.";
-            break;
-
-        case STATES.SEAT_TYPE:
-            userMessage = "I would prefer a window seat please.";
-            break;
-
-        case STATES.SEAT_CONFIRM:
-            userMessage = "Yes, please book it.";
-            break;
-
-        case STATES.BAGGAGE_AMOUNT:
-            userMessage = "I need 10 kg extra.";
-            break;
-
-        case STATES.BAGGAGE_CONFIRM:
-            userMessage = "Yes, that is fine.";
-            break;
-
-        case STATES.PRIORITY_CONFIRM:
-            userMessage = "Yes, please activate it.";
-            break;
-
-        case STATES.WHEELCHAIR_NAME:
-            userMessage = "Her name is Mrs. Sushma Verma.";
-            break;
-
-        case STATES.WHEELCHAIR_TYPE:
-            userMessage = "She needs full assistance from check-in to destination.";
-            break;
-
-        case STATES.PET_DETAILS:
-            userMessage = "She is a Labrador and weighs 25 kg.";
-            break;
-
-        case STATES.VERIFY_PHONE:
-            userMessage = "Yes, that is correct.";
-            break;
-
-        case STATES.WHATSAPP_CONFIRM:
-            userMessage = "Yes, please send the summary.";
-            break;
-
-        case STATES.TRANSFER:
-            userMessage = "Okay.";
-            break;
-
-        default:
-            userMessage = "Thank you, bye.";
-            break;
-    }
-
-    // Add a small delay to simulate thinking/typing on the server side if needed, 
-    // but the frontend will handle natural pauses.
-    res.json({ message: userMessage });
-});
-
-// Main chat endpoint
-app.post('/api/chat', (req, res) => {
-    const { sessionId, message, isStart } = req.body;
-
-    if (!sessionId) {
-        return res.status(400).json({ error: 'Session ID required' });
-    }
-
-    let session = sessions.get(sessionId);
-
-    // Start new call
-    if (isStart || !session) {
-        session = createSession();
-        sessions.set(sessionId, session);
-
-        const greeting = "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?";
-        session.state = STATES.WAITING_NAME;
-        return res.json({ response: greeting });
-    }
-
-    // Process based on state
-    const response = processMessage(session, message);
-
-    res.json({
-        response,
-        booking: session.booking,
-        state: session.state
-    });
-});
-
-// Main message processor
+/**
+ * Process incoming message based on session state
+ * @param {Object} session - User session
+ * @param {string} message - User message
+ * @returns {string} Response message
+ */
 function processMessage(session, message) {
     const lower = message.toLowerCase().trim();
 
@@ -228,94 +67,51 @@ function processMessage(session, message) {
     }
 }
 
-// State handlers
-
+/**
+ * Handle name extraction
+ */
 function handleName(session, message) {
-    // Clean up the message
-    const cleaned = message.trim();
-
-    // Try different patterns to extract name
-    let name = null;
-
-    // Pattern 1: "This is Rahul", "I am Rahul", "My name is Rahul"
-    const prefixMatch = cleaned.match(/(?:this is|i am|i'm|my name is|it's|call me|hi i'm|hey i'm)\s+([A-Za-z]+)/i);
-    if (prefixMatch) {
-        name = prefixMatch[1];
-    }
-
-    // Pattern 2: "Rahul here" or "Rahul speaking"
-    if (!name) {
-        const suffixMatch = cleaned.match(/^([A-Za-z]+)\s+(?:here|speaking|this side)/i);
-        if (suffixMatch) {
-            name = suffixMatch[1];
-        }
-    }
-
-    // Pattern 3: Just a single word (the name itself)
-    if (!name) {
-        const singleWord = cleaned.match(/^([A-Za-z]{2,})$/i);
-        if (singleWord) {
-            name = singleWord[1];
-        }
-    }
-
-    // Pattern 4: First capitalized word
-    if (!name) {
-        const firstWord = cleaned.match(/^([A-Z][a-z]+)/);
-        if (firstWord) {
-            name = firstWord[1];
-        }
-    }
+    const name = extractName(message);
 
     if (name) {
-        // Capitalize first letter
-        session.customerName = name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+        session.customerName = name;
         session.state = STATES.WAITING_SERVICE_CHOICE;
-
-
         return `Hello ${session.customerName}! It's great to have you on the call. How may I assist you today? I can help you with seat selection, extra baggage, priority check-in, wheelchair assistance, or pet travel. What would you like help with?`;
     }
 
     return "I'm sorry, I couldn't catch your name. Could you please tell me your name?";
 }
 
+/**
+ * Handle service choice detection
+ */
 function handleServiceChoice(session, message) {
     const lower = message.toLowerCase();
 
     // Detect all requested services
     session.requestedServices = [];
 
-    if (lower.includes('seat') || lower.includes('window') || lower.includes('aisle') || lower.includes('legroom') || lower.includes('sit')) {
-        session.requestedServices.push('seat');
-    }
-    if (lower.includes('baggage') || lower.includes('luggage') || lower.includes('extra kg') || lower.includes('bag') || lower.includes('kilo')) {
-        session.requestedServices.push('baggage');
-    }
-    if (lower.includes('priority') || lower.includes('check-in') || lower.includes('boarding') || lower.includes('fast track')) {
-        session.requestedServices.push('priority');
-    }
-    if (lower.includes('wheelchair') || lower.includes('special assistance') || lower.includes('mobility') || lower.includes('handicap')) {
-        session.requestedServices.push('wheelchair');
-    }
-    if (lower.includes('pet') || lower.includes('dog') || lower.includes('cat') || lower.includes('animal')) {
-        session.requestedServices.push('pet');
+    for (const [service, keywords] of Object.entries(SERVICE_KEYWORDS)) {
+        if (keywords.some(kw => lower.includes(kw))) {
+            session.requestedServices.push(service);
+        }
     }
 
-    // Check for unknown requests (transfer to specialist)
-    const knownKeywords = ['seat', 'window', 'aisle', 'legroom', 'baggage', 'luggage', 'priority', 'check-in', 'wheelchair', 'pet', 'dog', 'cat', 'assistance'];
-    const hasKnownService = knownKeywords.some(kw => lower.includes(kw));
+    // Check for unknown requests
+    const allKeywords = Object.values(SERVICE_KEYWORDS).flat();
+    const hasKnownService = allKeywords.some(kw => lower.includes(kw));
 
     if (!hasKnownService && lower.length > 5) {
         session.unknownRequests.push(message);
     }
 
     // Check for PNR in the message
-    const pnrMatch = message.match(/([A-Z]{3}\d{3})/i);
-    if (pnrMatch) {
-        const pnr = pnrMatch[1].toUpperCase();
-        if (bookingsData.bookings[pnr]) {
+    const pnr = extractPNR(message);
+    if (pnr) {
+        const booking = bookingService.getBookingByPNR(pnr);
+        if (booking) {
             session.pnr = pnr;
-            session.booking = bookingsData.bookings[pnr];
+            session.booking = booking;
         }
     }
 
@@ -332,19 +128,20 @@ function handleServiceChoice(session, message) {
         return `Certainly ${session.customerName}. To help you with ${serviceList}, I'll need your PNR or booking reference number. Could you please share that?`;
     }
 
-    // Have PNR, confirm flight
     return confirmFlight(session);
 }
 
+/**
+ * Handle PNR input
+ */
 function handlePnr(session, message) {
-    const pnrMatch = message.match(/([A-Z]{3}\d{3})/i);
+    const pnr = extractPNR(message);
 
-    if (pnrMatch) {
-        const pnr = pnrMatch[1].toUpperCase();
-
-        if (bookingsData.bookings[pnr]) {
+    if (pnr) {
+        const booking = bookingService.getBookingByPNR(pnr);
+        if (booking) {
             session.pnr = pnr;
-            session.booking = bookingsData.bookings[pnr];
+            session.booking = booking;
             return confirmFlight(session);
         } else {
             return `I apologize, but I couldn't find a booking with the reference ${pnr}. Could you please verify and repeat the PNR?`;
@@ -354,14 +151,18 @@ function handlePnr(session, message) {
     return "I wasn't able to catch the PNR number. It usually consists of 6 alphanumeric characters. Could you please spell it out for me?";
 }
 
+/**
+ * Confirm flight details
+ */
 function confirmFlight(session) {
     session.state = STATES.CONFIRMING_FLIGHT;
-    const b = session.booking;
-    const flight = b.flight;
-
+    const flight = session.booking.flight;
     return `Let me just confirm the details. You are travelling from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`;
 }
 
+/**
+ * Handle flight confirmation
+ */
 function handleFlightConfirmation(session, lower) {
     if (isPositive(lower)) {
         return startNextService(session, "Excellent.");
@@ -375,13 +176,13 @@ function handleFlightConfirmation(session, lower) {
     return "I didn't quite catch that. Is the flight from " + session.booking.flight.originCity + " to " + session.booking.flight.destinationCity + " correct?";
 }
 
+/**
+ * Start processing next service
+ */
 function startNextService(session, prefix = "") {
-    // Check if we have more services to process
     if (session.currentServiceIndex >= session.requestedServices.length) {
-        // All done with services, move to phone verification
-        // Generate random 4 digits for verification demo if not exists
         if (!session.pendingData.last4Digits) {
-            session.pendingData.last4Digits = Math.floor(1000 + Math.random() * 9000).toString();
+            session.pendingData.last4Digits = generateLast4Digits();
         }
 
         session.state = STATES.VERIFY_PHONE;
@@ -417,34 +218,40 @@ function startNextService(session, prefix = "") {
     }
 }
 
+/**
+ * Handle seat type selection
+ */
 function handleSeatType(session, lower) {
     if (lower.includes('window')) {
         session.pendingData.seatType = 'window';
-        session.pendingData.seatPrice = 200;
-        session.pendingData.seatId = '14A';
+        session.pendingData.seatPrice = PRICING.seat.window.price;
+        session.pendingData.seatId = PRICING.seat.window.seatId;
         session.state = STATES.SEAT_CONFIRM;
-        return "Checking availability... A window seat, 14A, is available for Rs. 200. Should I go ahead and book it?";
+        return `Checking availability... A window seat, ${session.pendingData.seatId}, is available for Rs. ${session.pendingData.seatPrice}. Should I go ahead and book it?`;
     }
 
     if (lower.includes('aisle')) {
         session.pendingData.seatType = 'aisle';
-        session.pendingData.seatPrice = 150;
-        session.pendingData.seatId = '14C';
+        session.pendingData.seatPrice = PRICING.seat.aisle.price;
+        session.pendingData.seatId = PRICING.seat.aisle.seatId;
         session.state = STATES.SEAT_CONFIRM;
-        return "Let me check... An aisle seat, 14C, is available for Rs. 150. Would you like to confirm this?";
+        return `Let me check... An aisle seat, ${session.pendingData.seatId}, is available for Rs. ${session.pendingData.seatPrice}. Would you like to confirm this?`;
     }
 
     if (lower.includes('legroom') || lower.includes('extra')) {
         session.pendingData.seatType = 'extra legroom';
-        session.pendingData.seatPrice = 800;
-        session.pendingData.seatId = '12A';
+        session.pendingData.seatPrice = PRICING.seat.legroom.price;
+        session.pendingData.seatId = PRICING.seat.legroom.seatId;
         session.state = STATES.SEAT_CONFIRM;
-        return "Checking... I found an extra legroom seat, 12A, for Rs. 800. Shall I book this for you?";
+        return `Checking... I found an extra legroom seat, ${session.pendingData.seatId}, for Rs. ${session.pendingData.seatPrice}. Shall I book this for you?`;
     }
 
     return "I missed that preference. Would you like a window, aisle, or extra legroom seat?";
 }
 
+/**
+ * Handle seat confirmation
+ */
 function handleSeatConfirm(session, lower) {
     if (isPositive(lower)) {
         session.completedServices.push({
@@ -464,21 +271,26 @@ function handleSeatConfirm(session, lower) {
     return "Shall I confirm this seat booking? Please answer yes or no.";
 }
 
+/**
+ * Handle baggage amount
+ */
 function handleBaggageAmount(session, message) {
-    const kgMatch = message.match(/(\d+)/);
+    const kg = extractWeight(message);
 
-    if (kgMatch) {
-        const kg = parseInt(kgMatch[1]);
-        const cost = Math.ceil(kg / 5) * 500;
+    if (kg) {
+        const cost = Math.ceil(kg / PRICING.baggage.unitSize) * PRICING.baggage.pricePerUnit;
         session.pendingData.baggageKg = kg;
         session.pendingData.baggageCost = cost;
         session.state = STATES.BAGGAGE_CONFIRM;
-        return `Okay. The charge for ${kg} kg excess baggage will be Rs. ${cost}, at Rs. 500 per 5kg. Shall I add this?`;
+        return `Okay. The charge for ${kg} kg excess baggage will be Rs. ${cost}, at Rs. ${PRICING.baggage.pricePerUnit} per ${PRICING.baggage.unitSize}kg. Shall I add this?`;
     }
 
     return "How much extra weight do you need in kilograms?";
 }
 
+/**
+ * Handle baggage confirmation
+ */
 function handleBaggageConfirm(session, lower) {
     if (isPositive(lower)) {
         session.completedServices.push({
@@ -498,6 +310,9 @@ function handleBaggageConfirm(session, lower) {
     return "Should I add the extra baggage? Please confirm.";
 }
 
+/**
+ * Handle priority confirmation
+ */
 function handlePriorityConfirm(session, lower) {
     if (isPositive(lower)) {
         session.completedServices.push({
@@ -517,30 +332,22 @@ function handlePriorityConfirm(session, lower) {
     return "Would you like to have priority check-in activated?";
 }
 
+/**
+ * Handle wheelchair passenger name
+ */
 function handleWheelchairName(session, message) {
-    // Try to extract a name
-    // Improved regex to capture "Mrs. Name" or just "Name"
-    // matches: Mrs. Sushma, Mrs Sushma, Sushma Verma, etc.
     const nameMatch = message.match(/(?:mrs\.?|mr\.?|ms\.?|dr\.?)?\s*([A-Za-z]+(?:\s+[A-Za-z]+)*)/i);
 
     if (nameMatch) {
-        // If the user says "Her name is Mrs. Sushma", we want "Mrs. Sushma".
-        // The previous regex was a bit too greedy with splitting.
-
-        // Let's use a simpler heuristic for this demo:
-        // Look for "is [NAME]" pattern first
         const isMatch = message.match(/is\s+(.+)$/i);
         let name = "";
 
         if (isMatch) {
-            // Remove any punctuation
             name = isMatch[1].replace(/[.,!?:;]*$/, '');
         } else {
-            // Fallback to the whole message or matched group
             name = nameMatch[0];
         }
 
-        // Clean it up
         name = name.replace(/\b(her|his|name|is)\b/gi, '').trim();
 
         session.pendingData.wheelchairName = name;
@@ -551,6 +358,9 @@ function handleWheelchairName(session, message) {
     return "May I have the passenger's full name please?";
 }
 
+/**
+ * Handle wheelchair type selection
+ */
 function handleWheelchairType(session, message) {
     let assistanceType = 'full assistance';
     const lower = message.toLowerCase();
@@ -573,6 +383,9 @@ function handleWheelchairType(session, message) {
     return startNextService(session, `Understood. I've arranged ${assistanceType} for ${session.pendingData.wheelchairName}. This is free of charge.`);
 }
 
+/**
+ * Handle pet details
+ */
 function handlePetDetails(session, message) {
     const breedMatch = message.match(/(labrador|retriever|german\s*shepherd|poodle|beagle|bulldog|husky|golden|persian|siamese|cat|dog)/i);
     const weightMatch = message.match(/(\d+)\s*(?:kg|kilo)?/i);
@@ -584,31 +397,30 @@ function handlePetDetails(session, message) {
         session.pendingData.petBreed = breed;
         session.pendingData.petWeight = weight;
 
-        const petResponse = `For pets on board, I’ll need to connect you to our specialist team who will complete the booking and documentation for your ${breed}${weight !== 'unknown' ? ` weighing ${weight} kg` : ''}.`;
+        const petResponse = `For pets on board, I'll need to connect you to our specialist team who will complete the booking and documentation for your ${breed}${weight !== 'unknown' ? ` weighing ${weight} kg` : ''}.`;
 
-        // If 'pet' is the only service (others count is 0), skip summary and transfer
         if (session.completedServices.length === 0) {
             session.state = STATES.TRANSFER;
             return `${petResponse} Please hold while I transfer you to them now.`;
         }
 
-        // If there are other services, we proceed to verification/summary, but we say the pet line first
-        // Generate random 4 digits for verification
         if (!session.pendingData.last4Digits) {
-            session.pendingData.last4Digits = Math.floor(1000 + Math.random() * 9000).toString();
+            session.pendingData.last4Digits = generateLast4Digits();
         }
 
         session.state = STATES.VERIFY_PHONE;
-
         return `${petResponse} But before I transfer you, I have a phone number ending in ${session.pendingData.last4Digits} on file. Is this the correct number for WhatsApp?`;
     }
 
     return "Could you please tell me your pet's breed and approximate weight in kilograms?";
 }
 
+/**
+ * Handle phone verification
+ */
 function handleVerifyPhone(session, lower) {
     if (isPositive(lower)) {
-        session.state = STATES.WHATSAPP_CONFIRM; // Now proceed to actually sending it
+        session.state = STATES.WHATSAPP_CONFIRM;
         return "Great. Would you like me to send the summary now?";
     }
 
@@ -616,7 +428,6 @@ function handleVerifyPhone(session, lower) {
         return "Oh, I apologize. Could you please tell me your correct 10-digit mobile number?";
     }
 
-    // Check if they provided a new number
     const numberMatch = lower.match(/(\d{10})/);
     if (numberMatch) {
         session.state = STATES.WHATSAPP_CONFIRM;
@@ -626,11 +437,11 @@ function handleVerifyPhone(session, lower) {
     return `Is the number ending in ${session.pendingData.last4Digits} correct for WhatsApp? Please say yes or no.`;
 }
 
+/**
+ * Handle WhatsApp confirmation
+ */
 function handleWhatsappConfirm(session, lower) {
     if (isPositive(lower)) {
-        const summary = generateWhatsappSummary(session);
-
-        // Check if we need to transfer for pet or unknown requests
         if (session.pendingData.petBreed || session.unknownRequests.length > 0) {
             session.state = STATES.TRANSFER;
             return `Perfect! I'm sending you a WhatsApp message with your booking summary including: ${session.completedServices.map(s => s.details).join(', ')}. Please check your phone for the message. Now, I'll transfer you to our specialist team. Please hold for a moment.`;
@@ -641,13 +452,11 @@ function handleWhatsappConfirm(session, lower) {
     }
 
     if (isNegative(lower) || lower.includes('else') || lower.includes('more')) {
-        // Check if they want something else
         if (lower.includes('else') || lower.includes('more') || lower.includes('another')) {
             session.state = STATES.WAITING_SERVICE_CHOICE;
             return "Sure! What else would you like help with?";
         }
 
-        // Check if we need to transfer
         if (session.pendingData.petBreed || session.unknownRequests.length > 0) {
             session.state = STATES.TRANSFER;
             return `Alright. I'll now transfer you to our specialist team. Please hold for a moment.`;
@@ -660,6 +469,17 @@ function handleWhatsappConfirm(session, lower) {
     return "Would you like me to send a summary to your WhatsApp? Please say yes or no.";
 }
 
+/**
+ * Handle transfer
+ */
+function handleTransfer(session, message) {
+    session.state = STATES.CONNECTING;
+    return "Connecting to specialist...";
+}
+
+/**
+ * Generate WhatsApp summary
+ */
 function generateWhatsappSummary(session) {
     let summary = `🛫 Brilyant Airlines Booking Summary\n\n`;
     summary += `PNR: ${session.pnr}\n`;
@@ -695,32 +515,15 @@ function generateWhatsappSummary(session) {
     return summary;
 }
 
-function handleTransfer(session, message) {
-    // Whatever the user says (e.g., "okay"), we proceed to connect
-    session.state = STATES.CONNECTING;
-    return "Connecting to specialist...";
+/**
+ * Get greeting message
+ */
+function getGreetingMessage() {
+    return "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?";
 }
 
-// Helper functions
-function isPositive(text) {
-    return /^(yes|yeah|yep|sure|okay|ok|please|go ahead|correct|right|that's right|fine|absolutely|definitely)/i.test(text);
-}
-
-function isNegative(text) {
-    return /^(no|nope|nah|cancel|wrong|incorrect|not right)/i.test(text);
-}
-
-// API endpoints
-app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
-});
-
-app.get('/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-
-app.listen(PORT, () => {
-    console.log(`\n🛫 Brilyant Voice AI`);
-    console.log(`   http://localhost:${PORT}`);
-    console.log(`\n   PNRs: ABC123, XYZ789, DEF456\n`);
-});
+module.exports = {
+    processMessage,
+    getGreetingMessage,
+    generateWhatsappSummary
+};
