@@ -454,8 +454,8 @@ body {
 }
 
 .app.active .call-button {
-    background: linear-gradient(135deg, #ef4444, #f87171);
-    box-shadow: 0 4px 15px rgba(239, 68, 68, 0.3);
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    box-shadow: 0 4px 15px rgba(220, 38, 38, 0.4);
 }
 
 .app.active .icon-start {

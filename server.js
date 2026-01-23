@@ -36,8 +36,10 @@ const STATES = {
     WHEELCHAIR_NAME: 'wheelchair_name',
     WHEELCHAIR_TYPE: 'wheelchair_type',
     PET_DETAILS: 'pet_details',
+    VERIFY_PHONE: 'verify_phone',
     WHATSAPP_CONFIRM: 'whatsapp_confirm',
     TRANSFER: 'transfer',
+    CONNECTING: 'connecting',
     COMPLETED: 'completed'
 };
 
@@ -59,6 +61,88 @@ function createSession() {
     };
 }
 
+// User Simulator Endpoint
+app.post('/api/simulate-user', (req, res) => {
+    const { sessionId } = req.body;
+    const session = sessions.get(sessionId);
+
+    if (!session) {
+        return res.status(404).json({ error: 'Session not found' });
+    }
+
+    let userMessage = "";
+
+    switch (session.state) {
+        case STATES.WAITING_NAME:
+            userMessage = "Hi, this is Rahul speaking.";
+            break;
+
+        case STATES.WAITING_SERVICE_CHOICE:
+            userMessage = "My PNR is ABC123. I'd like to select a seat, add extra baggage, get priority check-in, arrange a wheelchair for my mother, and travel with my pet dog.";
+            break;
+
+        case STATES.WAITING_PNR:
+            userMessage = "My PNR is ABC123.";
+            break;
+
+        case STATES.CONFIRMING_FLIGHT:
+            userMessage = "Yes, that is correct.";
+            break;
+
+        case STATES.SEAT_TYPE:
+            userMessage = "I would prefer a window seat please.";
+            break;
+
+        case STATES.SEAT_CONFIRM:
+            userMessage = "Yes, please book it.";
+            break;
+
+        case STATES.BAGGAGE_AMOUNT:
+            userMessage = "I need 10 kg extra.";
+            break;
+
+        case STATES.BAGGAGE_CONFIRM:
+            userMessage = "Yes, that is fine.";
+            break;
+
+        case STATES.PRIORITY_CONFIRM:
+            userMessage = "Yes, please activate it.";
+            break;
+
+        case STATES.WHEELCHAIR_NAME:
+            userMessage = "Her name is Mrs. Sushma Verma.";
+            break;
+
+        case STATES.WHEELCHAIR_TYPE:
+            userMessage = "She needs full assistance from check-in to destination.";
+            break;
+
+        case STATES.PET_DETAILS:
+            userMessage = "She is a Labrador and weighs 25 kg.";
+            break;
+
+        case STATES.VERIFY_PHONE:
+            userMessage = "Yes, that is correct.";
+            break;
+
+        case STATES.WHATSAPP_CONFIRM:
+            userMessage = "Yes, please send the summary.";
+            break;
+
+        case STATES.TRANSFER:
+            userMessage = "Okay.";
+            break;
+
+        default:
+            userMessage = "Thank you, bye.";
+            break;
+    }
+
+    // Add a small delay to simulate thinking/typing on the server side if needed, 
+    // but the frontend will handle natural pauses.
+    res.json({ message: userMessage });
+});
+
 // Main chat endpoint
 app.post('/api/chat', (req, res) => {
     const { sessionId, message, isStart } = req.body;
@@ -74,7 +158,7 @@ app.post('/api/chat', (req, res) => {
         session = createSession();
         sessions.set(sessionId, session);
 
-        const greeting = "Hello, welcome to SkyWings Airlines Customer Service. This is Isha speaking. May I know your good name please?";
+        const greeting = "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?";
         session.state = STATES.WAITING_NAME;
         return res.json({ response: greeting });
     }
@@ -130,8 +214,14 @@ function processMessage(session, message) {
         case STATES.PET_DETAILS:
             return handlePetDetails(session, message);
 
+        case STATES.VERIFY_PHONE:
+            return handleVerifyPhone(session, lower);
+
         case STATES.WHATSAPP_CONFIRM:
             return handleWhatsappConfirm(session, lower);
+
+        case STATES.TRANSFER:
+            return handleTransfer(session, lower);
 
         default:
             return "I'm sorry, I didn't understand. How may I assist you?";
@@ -195,19 +285,19 @@ function handleServiceChoice(session, message) {
     // Detect all requested services
     session.requestedServices = [];
 
-    if (lower.includes('seat') || lower.includes('window') || lower.includes('aisle') || lower.includes('legroom')) {
+    if (lower.includes('seat') || lower.includes('window') || lower.includes('aisle') || lower.includes('legroom') || lower.includes('sit')) {
         session.requestedServices.push('seat');
     }
-    if (lower.includes('baggage') || lower.includes('luggage') || lower.includes('extra kg')) {
+    if (lower.includes('baggage') || lower.includes('luggage') || lower.includes('extra kg') || lower.includes('bag') || lower.includes('kilo')) {
         session.requestedServices.push('baggage');
     }
-    if (lower.includes('priority') || lower.includes('check-in')) {
+    if (lower.includes('priority') || lower.includes('check-in') || lower.includes('boarding') || lower.includes('fast track')) {
         session.requestedServices.push('priority');
     }
-    if (lower.includes('wheelchair') || lower.includes('special assistance')) {
+    if (lower.includes('wheelchair') || lower.includes('special assistance') || lower.includes('mobility') || lower.includes('handicap')) {
         session.requestedServices.push('wheelchair');
     }
-    if (lower.includes('pet') || lower.includes('dog') || lower.includes('cat')) {
+    if (lower.includes('pet') || lower.includes('dog') || lower.includes('cat') || lower.includes('animal')) {
         session.requestedServices.push('pet');
     }
 
@@ -230,7 +320,7 @@ function handleServiceChoice(session, message) {
     }
 
     if (session.requestedServices.length === 0 && session.unknownRequests.length === 0) {
-        return `${session.customerName}, I can help you with seat selection, extra baggage, priority check-in, wheelchair assistance, or pet travel. Which service would you like?`;
+        return `${session.customerName}, I can assist you with seat selection, adding extra baggage, priority services, wheelchair assistance, or travelling with pets. Which of these would you like to arrange?`;
     }
 
     // Need PNR to proceed
@@ -239,7 +329,7 @@ function handleServiceChoice(session, message) {
         const serviceList = session.requestedServices.length > 0
             ? session.requestedServices.join(', ').replace(/, ([^,]*)$/, ' and $1')
             : 'your request';
-        return `Sure ${session.customerName}, I can help you with ${serviceList}. Could you please provide your PNR or booking reference number?`;
+        return `Certainly ${session.customerName}. To help you with ${serviceList}, I'll need your PNR or booking reference number. Could you please share that?`;
     }
 
     // Have PNR, confirm flight
@@ -257,11 +347,11 @@ function handlePnr(session, message) {
             session.booking = bookingsData.bookings[pnr];
             return confirmFlight(session);
         } else {
-            return `I'm sorry, I couldn't find a booking with PNR ${pnr}. Could you please check and provide the correct PNR?`;
+            return `I apologize, but I couldn't find a booking with the reference ${pnr}. Could you please verify and repeat the PNR?`;
         }
     }
 
-    return "I couldn't catch the PNR number. Could you please spell it out? For example, A-B-C-1-2-3.";
+    return "I wasn't able to catch the PNR number. It usually consists of 6 alphanumeric characters. Could you please spell it out for me?";
 }
 
 function confirmFlight(session) {
@@ -269,34 +359,33 @@ function confirmFlight(session) {
     const b = session.booking;
     const flight = b.flight;
 
-    return `Let me help you step by step. First, just to confirm, your PNR is ${session.pnr}, and your flight is from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`;
+    return `Let me just confirm the details. You are travelling from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`;
 }
 
 function handleFlightConfirmation(session, lower) {
     if (isPositive(lower)) {
-        return startNextService(session, "Great!");
+        return startNextService(session, "Excellent.");
     } else if (isNegative(lower)) {
         session.state = STATES.WAITING_PNR;
         session.pnr = null;
         session.booking = null;
-        return "Let me re-confirm the PNR number. Could you please provide your correct PNR?";
+        return "I apologize. Let's try again. Could you please provide your PNR once more?";
     }
 
-    return "I didn't catch that. Is your flight from " + session.booking.flight.originCity + " to " + session.booking.flight.destinationCity + " correct? Please say yes or no.";
+    return "I didn't quite catch that. Is the flight from " + session.booking.flight.originCity + " to " + session.booking.flight.destinationCity + " correct?";
 }
 
 function startNextService(session, prefix = "") {
     // Check if we have more services to process
     if (session.currentServiceIndex >= session.requestedServices.length) {
-        // Check for unknown requests that need specialist
-        if (session.unknownRequests.length > 0) {
-            session.state = STATES.WHATSAPP_CONFIRM;
-            return `${prefix} I'll need to transfer you to a specialist for your other requests. Before I do that, would you like me to send a summary of everything we've completed to your WhatsApp?`;
+        // All done with services, move to phone verification
+        // Generate random 4 digits for verification demo if not exists
+        if (!session.pendingData.last4Digits) {
+            session.pendingData.last4Digits = Math.floor(1000 + Math.random() * 9000).toString();
         }
 
-        // All done
-        session.state = STATES.WHATSAPP_CONFIRM;
-        return `${prefix} Is there anything else I can help you with, or would you like me to send a summary to your WhatsApp?`;
+        session.state = STATES.VERIFY_PHONE;
+        return `${prefix} I'm all set to send you a summary. I see a phone number ending in ${session.pendingData.last4Digits}. Is this the correct number for WhatsApp?`;
     }
 
     const service = session.requestedServices[session.currentServiceIndex];
@@ -304,23 +393,23 @@ function startNextService(session, prefix = "") {
     switch (service) {
         case 'seat':
             session.state = STATES.SEAT_TYPE;
-            return `${prefix} For seat selection, would you prefer a window, aisle, or extra legroom seat?`;
+            return `${prefix} Regarding your seat, would you prefer a window seat, an aisle seat, or one with extra legroom?`;
 
         case 'baggage':
             session.state = STATES.BAGGAGE_AMOUNT;
-            return `${prefix} For extra baggage, how many extra kilograms do you need?`;
+            return `${prefix} For the extra baggage, how many additional kilograms would you like to add?`;
 
         case 'priority':
             session.state = STATES.PRIORITY_CONFIRM;
-            return `${prefix} Priority check-in and boarding is complimentary. Would you like me to activate it for you?`;
+            return `${prefix} Priority boarding is available as a complimentary service. Shall I add that to your booking?`;
 
         case 'wheelchair':
             session.state = STATES.WHEELCHAIR_NAME;
-            return `${prefix} For wheelchair assistance, may I have the name of the passenger who needs it?`;
+            return `${prefix} For the wheelchair assistance, could you please tell me the name of the passenger who requires it?`;
 
         case 'pet':
             session.state = STATES.PET_DETAILS;
-            return `${prefix} For pet travel, could you please tell me your pet's breed and approximate weight in kilograms?`;
+            return `${prefix} For your pet, could you please specify the breed and the approximate weight in kilograms?`;
 
         default:
             session.currentServiceIndex++;
@@ -334,7 +423,7 @@ function handleSeatType(session, lower) {
         session.pendingData.seatPrice = 200;
         session.pendingData.seatId = '14A';
         session.state = STATES.SEAT_CONFIRM;
-        return "Checking availability... I see a window seat 14A available for Rs. 200. Would you like me to book that?";
+        return "Checking availability... A window seat, 14A, is available for Rs. 200. Should I go ahead and book it?";
     }
 
     if (lower.includes('aisle')) {
@@ -342,7 +431,7 @@ function handleSeatType(session, lower) {
         session.pendingData.seatPrice = 150;
         session.pendingData.seatId = '14C';
         session.state = STATES.SEAT_CONFIRM;
-        return "Checking availability... I have aisle seat 14C available for Rs. 150. Would you like me to book that?";
+        return "Let me check... An aisle seat, 14C, is available for Rs. 150. Would you like to confirm this?";
     }
 
     if (lower.includes('legroom') || lower.includes('extra')) {
@@ -350,10 +439,10 @@ function handleSeatType(session, lower) {
         session.pendingData.seatPrice = 800;
         session.pendingData.seatId = '12A';
         session.state = STATES.SEAT_CONFIRM;
-        return "Checking availability... I have extra legroom seat 12A available for Rs. 800. Would you like me to book that?";
+        return "Checking... I found an extra legroom seat, 12A, for Rs. 800. Shall I book this for you?";
     }
 
-    return "I couldn't get that. Would you prefer a window seat, aisle seat, or extra legroom seat?";
+    return "I missed that preference. Would you like a window, aisle, or extra legroom seat?";
 }
 
 function handleSeatConfirm(session, lower) {
@@ -364,15 +453,15 @@ function handleSeatConfirm(session, lower) {
             price: session.pendingData.seatPrice
         });
         session.currentServiceIndex++;
-        return startNextService(session, `Done! Your ${session.pendingData.seatType} seat ${session.pendingData.seatId} is confirmed.`);
+        return startNextService(session, `Great, I've confirmed seat ${session.pendingData.seatId} for you.`);
     }
 
     if (isNegative(lower)) {
         session.state = STATES.SEAT_TYPE;
-        return "No problem. Would you like to choose a different seat type - window, aisle, or extra legroom?";
+        return "Understood. Would you prefer a different option instead?";
     }
 
-    return "Would you like me to book this seat? Please say yes or no.";
+    return "Shall I confirm this seat booking? Please answer yes or no.";
 }
 
 function handleBaggageAmount(session, message) {
@@ -384,10 +473,10 @@ function handleBaggageAmount(session, message) {
         session.pendingData.baggageKg = kg;
         session.pendingData.baggageCost = cost;
         session.state = STATES.BAGGAGE_CONFIRM;
-        return `Alright. For domestic flights, it's Rs. 500 per 5 kg, so Rs. ${cost} for ${kg} kg. Shall I add that to your booking?`;
+        return `Okay. The charge for ${kg} kg excess baggage will be Rs. ${cost}, at Rs. 500 per 5kg. Shall I add this?`;
     }
 
-    return "Could you please tell me how many extra kilograms you need? For example, 5 kg or 10 kg.";
+    return "How much extra weight do you need in kilograms?";
 }
 
 function handleBaggageConfirm(session, lower) {
@@ -398,15 +487,15 @@ function handleBaggageConfirm(session, lower) {
             price: session.pendingData.baggageCost
         });
         session.currentServiceIndex++;
-        return startNextService(session, "Added!");
+        return startNextService(session, "Baggage added successfully.");
     }
 
     if (isNegative(lower)) {
         session.currentServiceIndex++;
-        return startNextService(session, "No problem.");
+        return startNextService(session, "Alright, skipping baggage.");
     }
 
-    return "Would you like me to add the extra baggage? Please say yes or no.";
+    return "Should I add the extra baggage? Please confirm.";
 }
 
 function handlePriorityConfirm(session, lower) {
@@ -417,28 +506,49 @@ function handlePriorityConfirm(session, lower) {
             price: 0
         });
         session.currentServiceIndex++;
-        return startNextService(session, "All set! Priority check-in and boarding is now active.");
+        return startNextService(session, "Done. You have priority access included.");
     }
 
     if (isNegative(lower)) {
         session.currentServiceIndex++;
-        return startNextService(session, "No problem.");
+        return startNextService(session, "Okay, noted.");
     }
 
-    return "Would you like me to activate priority check-in? Please say yes or no.";
+    return "Would you like to have priority check-in activated?";
 }
 
 function handleWheelchairName(session, message) {
     // Try to extract a name
-    const nameMatch = message.match(/(?:mrs?\.?\s*)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)/i);
+    // Improved regex to capture "Mrs. Name" or just "Name"
+    // matches: Mrs. Sushma, Mrs Sushma, Sushma Verma, etc.
+    const nameMatch = message.match(/(?:mrs\.?|mr\.?|ms\.?|dr\.?)?\s*([A-Za-z]+(?:\s+[A-Za-z]+)*)/i);
 
     if (nameMatch) {
-        session.pendingData.wheelchairName = nameMatch[0];
+        // If the user says "Her name is Mrs. Sushma", we want "Mrs. Sushma".
+        // The previous regex was a bit too greedy with splitting.
+
+        // Let's use a simpler heuristic for this demo:
+        // Look for "is [NAME]" pattern first
+        const isMatch = message.match(/is\s+(.+)$/i);
+        let name = "";
+
+        if (isMatch) {
+            // Remove any punctuation
+            name = isMatch[1].replace(/[.,!?:;]*$/, '');
+        } else {
+            // Fallback to the whole message or matched group
+            name = nameMatch[0];
+        }
+
+        // Clean it up
+        name = name.replace(/\b(her|his|name|is)\b/gi, '').trim();
+
+        session.pendingData.wheelchairName = name;
         session.state = STATES.WHEELCHAIR_TYPE;
-        return `Thank you. What type of assistance does ${session.pendingData.wheelchairName} need? Gate-to-gate, check-in to boarding, or full assistance from check-in to destination?`;
+        return `Noted. What kind of assistance will ${session.pendingData.wheelchairName} require? Gate-to-gate, check-in to boarding, or full assistance?`;
     }
 
-    return "Could you please tell me the full name of the passenger who needs wheelchair assistance?";
+    return "May I have the passenger's full name please?";
 }
 
 function handleWheelchairType(session, message) {
@@ -460,7 +570,7 @@ function handleWheelchairType(session, message) {
     });
     session.currentServiceIndex++;
 
-    return startNextService(session, `Got it, ${session.customerName}. Wheelchair assistance for ${session.pendingData.wheelchairName} with ${assistanceType} is arranged. This is a complimentary service.`);
+    return startNextService(session, `Understood. I've arranged ${assistanceType} for ${session.pendingData.wheelchairName}. This is free of charge.`);
 }
 
 function handlePetDetails(session, message) {
@@ -474,12 +584,46 @@ function handlePetDetails(session, message) {
         session.pendingData.petBreed = breed;
         session.pendingData.petWeight = weight;
 
-        session.state = STATES.WHATSAPP_CONFIRM;
+        const petResponse = `For pets on board, I’ll need to connect you to our specialist team who will complete the booking and documentation for your ${breed}${weight !== 'unknown' ? ` weighing ${weight} kg` : ''}.`;
 
-        return `Got it. For pets on board, I'll need to connect you to our specialist team who will complete the booking and documentation for your ${breed}${weight !== 'unknown' ? ` weighing ${weight} kg` : ''}. Before I transfer you, would you like me to send a summary of everything we've booked so far to your WhatsApp?`;
+        // If 'pet' is the only service (others count is 0), skip summary and transfer
+        if (session.completedServices.length === 0) {
+            session.state = STATES.TRANSFER;
+            return `${petResponse} Please hold while I transfer you to them now.`;
+        }
+
+        // If there are other services, we proceed to verification/summary, but we say the pet line first
+        // Generate random 4 digits for verification
+        if (!session.pendingData.last4Digits) {
+            session.pendingData.last4Digits = Math.floor(1000 + Math.random() * 9000).toString();
+        }
+
+        session.state = STATES.VERIFY_PHONE;
+
+        return `${petResponse} But before I transfer you, I have a phone number ending in ${session.pendingData.last4Digits} on file. Is this the correct number for WhatsApp?`;
     }
 
     return "Could you please tell me your pet's breed and approximate weight in kilograms?";
+}
+
+function handleVerifyPhone(session, lower) {
+    if (isPositive(lower)) {
+        session.state = STATES.WHATSAPP_CONFIRM; // Now proceed to actually sending it
+        return "Great. Would you like me to send the summary now?";
+    }
+
+    if (isNegative(lower)) {
+        return "Oh, I apologize. Could you please tell me your correct 10-digit mobile number?";
+    }
+
+    // Check if they provided a new number
+    const numberMatch = lower.match(/(\d{10})/);
+    if (numberMatch) {
+        session.state = STATES.WHATSAPP_CONFIRM;
+        return `Thank you. I've updated your number ending in ${numberMatch[1].slice(-4)}. Shall I send the summary now?`;
+    }
+
+    return `Is the number ending in ${session.pendingData.last4Digits} correct for WhatsApp? Please say yes or no.`;
 }
 
 function handleWhatsappConfirm(session, lower) {
@@ -493,7 +637,7 @@ function handleWhatsappConfirm(session, lower) {
         }
 
         session.state = STATES.COMPLETED;
-        return `Perfect! I'm sending you a WhatsApp message with your booking summary. Thank you for calling SkyWings Airlines, ${session.customerName}! Have a wonderful flight!`;
+        return `Perfect! I'm sending you a WhatsApp message with your booking summary. Thank you for calling Brilyant Airlines, ${session.customerName}! Have a wonderful flight!`;
     }
 
     if (isNegative(lower) || lower.includes('else') || lower.includes('more')) {
@@ -510,14 +654,14 @@ function handleWhatsappConfirm(session, lower) {
         }
 
         session.state = STATES.COMPLETED;
-        return `Thank you for calling SkyWings Airlines, ${session.customerName}! Have a wonderful flight!`;
+        return `Thank you for calling Brilyant Airlines, ${session.customerName}! Have a wonderful flight!`;
     }
 
     return "Would you like me to send a summary to your WhatsApp? Please say yes or no.";
 }
 
 function generateWhatsappSummary(session) {
-    let summary = `🛫 SkyWings Airlines Booking Summary\n\n`;
+    let summary = `🛫 Brilyant Airlines Booking Summary\n\n`;
     summary += `PNR: ${session.pnr}\n`;
     summary += `Passenger: ${session.customerName}\n`;
 
@@ -544,11 +688,17 @@ function generateWhatsappSummary(session) {
 
         if (total > 0) {
             summary += `\nTotal: Rs. ${total}\n`;
-            summary += `Pay at: pay.skywings.com/${session.pnr}\n`;
+            summary += `Pay at: pay.brilyant.com/${session.pnr}\n`;
         }
     }
 
     return summary;
+}
+
+function handleTransfer(session, message) {
+    // Whatever the user says (e.g., "okay"), we proceed to connect
+    session.state = STATES.CONNECTING;
+    return "Connecting to specialist...";
 }
 
 // Helper functions
@@ -570,7 +720,7 @@ app.get('/', (req, res) => {
 });
 
 app.listen(PORT, () => {
-    console.log(`\n🛫 SkyWings Voice AI`);
+    console.log(`\n🛫 Brilyant Voice AI`);
     console.log(`   http://localhost:${PORT}`);
     console.log(`\n   PNRs: ABC123, XYZ789, DEF456\n`);
 });

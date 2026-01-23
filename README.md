@@ -1,4 +1,4 @@
-# SkyWings Airlines Voice AI Assistant
+# Brilyant Airlines Voice AI Assistant
 
 A production-ready Voice AI system for airline customer service that handles booking modifications and add-on services through natural voice conversation.
 

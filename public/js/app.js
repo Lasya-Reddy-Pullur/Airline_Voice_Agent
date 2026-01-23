@@ -1,5 +1,5 @@
 /**
- * SkyWings Voice AI Application
+ * Brilyant Voice AI Application
  */
 
 class AirlineVoiceApp {
@@ -30,7 +30,7 @@ class AirlineVoiceApp {
         this.setupCallbacks();
         this.setupEventListeners();
 
-        console.log('SkyWings AI ready');
+        console.log('Brilyant AI ready');
     }
 
     generateSessionId() {
@@ -131,35 +131,111 @@ class AirlineVoiceApp {
         this.textInput.value = '';
 
         try {
-            const response = await fetch('/api/chat', {
+            // Start the ringing sound and the API request in parallel
+            const ringPromise = this.voiceEngine.playRingbackTone();
+
+            const fetchPromise = fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ sessionId: this.sessionId, isStart: true })
             });
 
+            const [_, response] = await Promise.all([ringPromise, fetchPromise]);
             const data = await response.json();
 
-            this.responseText.textContent = data.response;
+            // Dynamic typing effect for Agent
+            // this.responseText.textContent = data.response; // Removed static assignment
+            this.typeWriter(data.response, this.responseText);
+
             this.orbStatus.textContent = 'Speaking...';
             this.app.classList.add('speaking');
 
-            await this.voiceEngine.speak(data.response);
+            // Clear user text input immediately when agent starts processing/speaking
+            this.textInput.value = '';
+
+            // Agent speaks (Female)
+            await this.voiceEngine.speak(data.response, 'female');
 
             this.app.classList.remove('speaking');
+            this.isProcessing = false;
+
+            // Start listening for user
+            if (this.isCallActive) {
+                this.orbStatus.textContent = 'Listening...';
+                this.voiceEngine.startListening();
+            }
 
         } catch (error) {
             console.error('Start error:', error);
-            const fallback = "Hello, welcome to SkyWings Airlines. How may I help you?";
-            this.responseText.textContent = fallback;
-            await this.voiceEngine.speak(fallback);
-        }
+            const fallback = "Hello, welcome to Brilyant Airlines. How may I help you?";
+            this.typeWriter(fallback, this.responseText);
 
-        this.isProcessing = false;
-        this.orbStatus.textContent = 'Listening...';
-        this.voiceEngine.startListening();
+            await this.voiceEngine.speak(fallback, 'female');
+            this.isProcessing = false;
+
+            if (this.isCallActive) {
+                this.orbStatus.textContent = 'Listening...';
+                this.voiceEngine.startListening();
+            }
+        }
     }
 
-    endCall() {
+    // Helper for typewriter effect
+    typeWriter(text, element) {
+        element.textContent = '';
+        let i = 0;
+        // Estimate typing speed based on average speaking rate (~150 wpm = ~12 chars/sec = ~80ms/char)
+        // We go slightly faster to ensure text doesn't lag behind voice
+        const speed = 50;
+
+        const timer = setInterval(() => {
+            if (i < text.length) {
+                element.textContent += text.charAt(i);
+                i++;
+            } else {
+                clearInterval(timer);
+            }
+        }, speed);
+    }
+
+    async simulateUserTurn() {
+        if (!this.isCallActive) return;
+
+        this.orbStatus.textContent = 'User thinking...';
+
+        // Wait a small random delay for realism
+        await new Promise(r => setTimeout(r, 1000 + Math.random() * 1000));
+
+        try {
+            const response = await fetch('/api/simulate-user', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId: this.sessionId })
+            });
+
+            const data = await response.json();
+            const userText = data.message;
+
+            if (userText && this.isCallActive) {
+                // Show what user "said"
+                this.textInput.value = userText;
+                this.orbStatus.textContent = 'User speaking...';
+
+                // User speaks (Male)
+                // We use quickSend logic basically but with voice
+                await this.voiceEngine.speak(userText, 'male');
+
+                // Send to agent
+                this.textInput.value = '';
+                await this.processMessage(userText);
+            }
+
+        } catch (error) {
+            console.error('User simulation error:', error);
+        }
+    }
+
+    endCall(statusMsg) {
         this.isCallActive = false;
         this.isProcessing = false;
         this.sessionId = null;
@@ -169,7 +245,10 @@ class AirlineVoiceApp {
 
         this.app.classList.remove('active', 'speaking', 'listening');
         this.callText.textContent = 'Start Conversation';
-        this.orbStatus.textContent = 'Call ended';
+
+        const finalMsg = statusMsg || 'Call ended';
+        this.orbStatus.textContent = finalMsg;
+        this.responseText.textContent = finalMsg;
 
         setTimeout(() => {
             if (!this.isCallActive) {
@@ -214,25 +293,55 @@ class AirlineVoiceApp {
             const data = await response.json();
 
             if (data.response) {
-                this.responseText.textContent = data.response;
+                // Dynamic typing for response
+                this.typeWriter(data.response, this.responseText);
+
+                // Clear user text so it doesn't linger
+                this.textInput.value = '';
+
                 this.orbStatus.textContent = 'Speaking...';
                 this.app.classList.add('speaking');
 
-                await this.voiceEngine.speak(data.response);
+                // Agent Speaks (Female)
+                await this.voiceEngine.speak(data.response, 'female');
 
                 this.app.classList.remove('speaking');
+
+                // Release lock before next turn
+                this.isProcessing = false;
+
+                if (this.isCallActive && data.state !== 'completed' && data.state !== 'connecting') {
+                    this.orbStatus.textContent = 'Listening...';
+                    this.voiceEngine.startListening();
+                } else if (data.state === 'connecting') {
+                    // The new Connecting behavior
+                    this.orbStatus.textContent = 'Connecting...';
+
+                    // We can also show it in the text box as a system message if desired, or just status
+                    // The user requested "msg displaying like 'connecting'"
+                    // this.typeWriter("Connecting...", this.responseText); // Optional, but status is usually enough
+
+                    setTimeout(async () => {
+                        await this.voiceEngine.playRingbackTone();
+                        this.endCall('Transferred to specialist');
+                    }, 1000);
+
+                } else if (data.state === 'completed') {
+                    // Completed state
+                    this.orbStatus.textContent = 'Conversation Complete';
+                    setTimeout(() => this.endCall(), 3000);
+                }
             }
 
         } catch (error) {
             console.error('Chat error:', error);
             this.responseText.textContent = "I'm sorry, I'm having trouble. Please try again.";
-        }
+            this.isProcessing = false;
 
-        this.isProcessing = false;
-
-        if (this.isCallActive) {
-            this.orbStatus.textContent = 'Listening...';
-            this.voiceEngine.startListening();
+            if (this.isCallActive) {
+                this.orbStatus.textContent = 'Listening...';
+                this.voiceEngine.startListening();
+            }
         }
     }
 }
