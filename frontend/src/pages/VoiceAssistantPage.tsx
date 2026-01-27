@@ -27,10 +27,22 @@ export function VoiceAssistantPage() {
     const voiceEngineRef = useRef<VoiceEngineReturn | null>(null);
 
     const maskSensitiveInfo = (text: string) => {
-        // Mask PNR: 3 letters + 3 digits
-        let masked = text.replace(/[A-Z]{3}\d{3}/gi, '******');
-        // Mask 10-digit phone number
-        masked = masked.replace(/\d{10}/g, '**********');
+        // Requirement: Mask PNR only after "PNR is " or "PNR: "
+        // This ensures the PNR itself is hidden while the rest of the sentence remains visible.
+        const pnrIsRegex = /\b(pnr|booking|reference)\s*(?:is|:)\s*([A-Z0-9\s]{1,10})/gi;
+
+        let masked = text.replace(pnrIsRegex, (match, _prefix, content) => {
+            if (content.trim().length > 0) {
+                // Return prefix + "is " (or "is: ") + 6 stars
+                const prefixPart = match.substring(0, match.length - content.length);
+                return `${prefixPart}******`;
+            }
+            return match;
+        });
+
+        // Also handle the 10-digit phone number separately but only if it matches exactly
+        masked = masked.replace(/\b\d{10}\b/g, '**********');
+
         return masked;
     };
 
