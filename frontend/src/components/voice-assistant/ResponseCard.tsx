@@ -119,28 +119,32 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
 
                 <div className="relative flex-1 z-10 w-full overflow-hidden">
                     <div className="flex flex-col gap-10 h-full">
-                        <AnimatePresence initial={false} mode="popLayout">
+                        <AnimatePresence initial={false} mode="wait">
                             {visibleMessages.length > 0 ? (
                                 visibleMessages.map((msg, index) => (
                                     <motion.div
                                         key={msg.id}
                                         layout
                                         initial={{ opacity: 0, y: 40 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{
-                                            opacity: 0,
-                                            y: -80,
+                                        animate={{
+                                            opacity: 1,
+                                            y: 0,
                                             transition: {
-                                                duration: 0.8,
-                                                delay: index * 0.2, // Staggered exit: first message goes first
-                                                ease: "easeInOut"
+                                                type: "spring",
+                                                stiffness: 150,
+                                                damping: 20,
+                                                delay: index * 0.15, // Staggered enter: messages appear one after another
+                                                opacity: { duration: 0.4, delay: index * 0.15 }
                                             }
                                         }}
-                                        transition={{
-                                            type: "spring",
-                                            stiffness: 150,
-                                            damping: 20,
-                                            opacity: { duration: 0.5 }
+                                        exit={{
+                                            opacity: 0,
+                                            y: -60,
+                                            transition: {
+                                                duration: 0.4,
+                                                delay: index * 0.15, // Staggered exit: first message goes first
+                                                ease: "easeOut"
+                                            }
                                         }}
                                         className="space-y-3 shrink-0"
                                     >
