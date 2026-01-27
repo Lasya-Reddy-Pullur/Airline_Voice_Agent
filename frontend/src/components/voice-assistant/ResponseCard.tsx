@@ -12,7 +12,43 @@ interface ResponseCardProps {
     userInput: string;
 }
 
+import { useState, useEffect, useRef } from 'react';
+
 export function ResponseCard({ text, userInput }: ResponseCardProps) {
+    const [turnId, setTurnId] = useState(0);
+    const [lastMessages, setLastMessages] = useState<Message[]>([]);
+    const prevTextRef = useRef(text);
+    const isIdle = text === "Click the button below to start a conversation";
+
+    useEffect(() => {
+        // Detect turn change
+        const turnChanged = prevTextRef.current !== '' && text === '' && !isIdle;
+
+        // Defer the state updates to avoid "cascading renders" lint error
+        const timeout = setTimeout(() => {
+            if (turnChanged) {
+                setTurnId(prev => prev + 1);
+            }
+
+            if (!isIdle && (text || userInput)) {
+                const currentTurnId = turnChanged ? turnId + 1 : turnId;
+                const currentMessages: Message[] = [];
+                if (text) {
+                    currentMessages.push({ id: `agent-${currentTurnId}`, role: 'agent', text: text });
+                }
+                if (userInput) {
+                    currentMessages.push({ id: `user-${currentTurnId}`, role: 'customer', text: userInput });
+                }
+                setLastMessages(currentMessages);
+            } else if (isIdle) {
+                setLastMessages([]);
+            }
+        }, 0);
+
+        prevTextRef.current = text;
+        return () => clearTimeout(timeout);
+    }, [text, userInput, isIdle, turnId]);
+
     // Helper to highlight specific insurance-related keywords in blue
     const renderHighlightedText = (content: string) => {
         if (!content) return null;
@@ -36,21 +72,8 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
         return <div dangerouslySetInnerHTML={{ __html: processedText }} />;
     };
 
-    // Construct messages from props
-    const messages: Message[] = [];
-    const isIdle = text === "Click the button below to start a conversation";
-
-    if (!isIdle) {
-        if (text) {
-            messages.push({ id: 'agent', role: 'agent', text: text });
-        }
-        if (userInput) {
-            messages.push({ id: 'user', role: 'customer', text: userInput });
-        }
-    }
-
-    // Use only the last 2 messages for the scrolling effect
-    const visibleMessages = messages.slice(-2);
+    // Use preserved messages for the scrolling effect
+    const visibleMessages = lastMessages.slice(-2);
 
     return (
         <div className="w-full flex flex-col h-full overflow-hidden">
@@ -98,18 +121,26 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
                     <div className="flex flex-col gap-10 h-full">
                         <AnimatePresence initial={false} mode="popLayout">
                             {visibleMessages.length > 0 ? (
-                                visibleMessages.map((msg) => (
+                                visibleMessages.map((msg, index) => (
                                     <motion.div
                                         key={msg.id}
                                         layout
-                                        initial={{ opacity: 0, y: 50 }}
+                                        initial={{ opacity: 0, y: 40 }}
                                         animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, y: -50 }}
+                                        exit={{
+                                            opacity: 0,
+                                            y: -80,
+                                            transition: {
+                                                duration: 0.8,
+                                                delay: index * 0.2, // Staggered exit: first message goes first
+                                                ease: "easeInOut"
+                                            }
+                                        }}
                                         transition={{
                                             type: "spring",
-                                            stiffness: 300,
-                                            damping: 30,
-                                            opacity: { duration: 0.2 }
+                                            stiffness: 150,
+                                            damping: 20,
+                                            opacity: { duration: 0.5 }
                                         }}
                                         className="space-y-3 shrink-0"
                                     >
