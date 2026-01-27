@@ -39,7 +39,7 @@ apiClient.interceptors.response.use(
 );
 
 export interface ChatResponse {
-  response: string;
+  response: string | { text: string; speech: string };
   state?: "completed" | "connecting" | string;
 }
 

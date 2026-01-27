@@ -139,11 +139,15 @@ export function VoiceAssistantPage() {
         try {
             const data = await sendChatMessage(sessionId, text);
             if (data.response && isCallActiveRef.current) {
-                typeWriter(data.response);
+                const responseContent = data.response;
+                const displayText = typeof responseContent === 'string' ? responseContent : responseContent.text;
+                const speechText = typeof responseContent === 'string' ? responseContent : (responseContent.speech || responseContent.text);
+
+                typeWriter(displayText);
                 setInputValue('');
                 setOrbStatus('Speaking...');
                 setAppState('speaking');
-                await voiceEngineRef.current?.speak(data.response, 'female');
+                await voiceEngineRef.current?.speak(speechText, 'female');
 
                 // If call was ended while speaking, don't continue
                 if (!isCallActiveRef.current) return;
@@ -192,10 +196,15 @@ export function VoiceAssistantPage() {
                 voiceEngineRef.current?.playRingbackTone(),
                 sendChatMessage(newSessionId, undefined, true)
             ]);
-            typeWriter(data.response);
+
+            const responseContent = data.response;
+            const displayText = typeof responseContent === 'string' ? responseContent : responseContent.text;
+            const speechText = typeof responseContent === 'string' ? responseContent : (responseContent.speech || responseContent.text);
+
+            typeWriter(displayText);
             setOrbStatus('Speaking...');
             setAppState('speaking');
-            await voiceEngineRef.current?.speak(data.response, 'female');
+            await voiceEngineRef.current?.speak(speechText, 'female');
 
             // If call was ended while speaking, don't continue
             if (!isCallActiveRef.current) return;
