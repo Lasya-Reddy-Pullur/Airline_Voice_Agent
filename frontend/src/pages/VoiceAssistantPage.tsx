@@ -26,14 +26,22 @@ export function VoiceAssistantPage() {
     const processMessageRef = useRef<((text: string) => Promise<void>) | null>(null);
     const voiceEngineRef = useRef<VoiceEngineReturn | null>(null);
 
+    const maskSensitiveInfo = (text: string) => {
+        // Mask PNR: 3 letters + 3 digits
+        let masked = text.replace(/[A-Z]{3}\d{3}/gi, '******');
+        // Mask 10-digit phone number
+        masked = masked.replace(/\d{10}/g, '**********');
+        return masked;
+    };
+
     const onVoiceResult = useCallback((text: string, isFinal: boolean) => {
         if (isMuted) {
             console.log("Speech ignored - muted");
             return;
         }
 
-        if (text.trim()) {
-            setInputValue(text);
+        if (text?.trim()) {
+            setInputValue(maskSensitiveInfo(text));
         }
 
         if (isFinal && text.trim() && isCallActiveRef.current) {

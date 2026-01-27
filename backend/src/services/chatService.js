@@ -4,7 +4,7 @@
  */
 
 const { STATES, SERVICE_KEYWORDS, PRICING } = require('../config/constants');
-const { isPositive, isNegative, extractPNR, extractName, generateLast4Digits, extractWeight } = require('../utils/helpers');
+const { isPositive, isNegative, extractPNR, extractName, generateLast4Digits, extractWeight, displayPhone, speakPhone, maskPNR } = require('../utils/helpers');
 const bookingService = require('./bookingService');
 
 /**
@@ -53,11 +53,17 @@ function processMessage(session, message) {
         case STATES.PET_DETAILS:
             return handlePetDetails(session, message);
 
+        case STATES.PET_WEIGHT:
+            return handlePetWeight(session, message);
+
         case STATES.VERIFY_PHONE:
             return handleVerifyPhone(session, lower);
 
         case STATES.WHATSAPP_CONFIRM:
             return handleWhatsappConfirm(session, lower);
+
+        case STATES.WAITING_WHATSAPP_RECEIPT:
+            return handleWhatsappReceipt(session, lower);
 
         case STATES.TRANSFER:
             return handleTransfer(session, lower);
@@ -157,7 +163,10 @@ function handlePnr(session, message) {
 function confirmFlight(session) {
     session.state = STATES.CONFIRMING_FLIGHT;
     const flight = session.booking.flight;
-    return `Let me just confirm the details. You are travelling from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`;
+    return {
+        text: `Let me just confirm the details. Your PNR is ${maskPNR(session.pnr)}, and you are travelling from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`,
+        speech: `Let me just confirm the details. Your PNR is ${session.pnr}, and you are travelling from ${flight.originCity} to ${flight.destinationCity} on ${flight.date}. Is that correct?`
+    };
 }
 
 /**
@@ -186,7 +195,12 @@ function startNextService(session, prefix = "") {
         }
 
         session.state = STATES.VERIFY_PHONE;
-        return `${prefix} I'm all set to send you a summary. I see a phone number ending in ${session.pendingData.last4Digits}. Is this the correct number for WhatsApp?`;
+        session.state = STATES.VERIFY_PHONE;
+        const last4 = session.pendingData.last4Digits;
+        return {
+            text: `${prefix} I'm all set to send you a summary. I see a phone number ending in ${displayPhone(last4)}. Is this the correct number for WhatsApp?`,
+            speech: `${prefix} I'm all set to send you a summary. I see a phone number ending in ${speakPhone(last4)}. Is this the correct number for WhatsApp?`
+        };
     }
 
     const service = session.requestedServices[session.currentServiceIndex];
@@ -210,7 +224,7 @@ function startNextService(session, prefix = "") {
 
         case 'pet':
             session.state = STATES.PET_DETAILS;
-            return `${prefix} For your pet, could you please specify the breed and the approximate weight in kilograms?`;
+            return `${prefix} For your pet, could you please tell me the breed?`;
 
         default:
             session.currentServiceIndex++;
@@ -384,20 +398,30 @@ function handleWheelchairType(session, message) {
 }
 
 /**
- * Handle pet details
+ * Handle pet details - ask for breed first
  */
 function handlePetDetails(session, message) {
     const breedMatch = message.match(/(labrador|retriever|german\s*shepherd|poodle|beagle|bulldog|husky|golden|persian|siamese|cat|dog)/i);
+
+    if (breedMatch) {
+        session.pendingData.petBreed = breedMatch[1];
+        session.state = STATES.PET_WEIGHT;
+        return `Got it, a ${session.pendingData.petBreed}. And what is the approximate weight in kilograms?`;
+    }
+
+    return "Could you please tell me your pet's breed? For example, Labrador, Beagle, Persian cat, etc.";
+}
+
+/**
+ * Handle pet weight - ask for weight after getting breed
+ */
+function handlePetWeight(session, message) {
     const weightMatch = message.match(/(\d+)\s*(?:kg|kilo)?/i);
 
-    if (breedMatch || weightMatch) {
-        const breed = breedMatch ? breedMatch[1] : 'pet';
-        const weight = weightMatch ? weightMatch[1] : 'unknown';
+    if (weightMatch) {
+        session.pendingData.petWeight = weightMatch[1];
 
-        session.pendingData.petBreed = breed;
-        session.pendingData.petWeight = weight;
-
-        const petResponse = `For pets on board, I'll need to connect you to our specialist team who will complete the booking and documentation for your ${breed}${weight !== 'unknown' ? ` weighing ${weight} kg` : ''}.`;
+        const petResponse = `Thank you. For pets on board, I'll need to connect you to our specialist team who will complete the booking and documentation for your ${session.pendingData.petBreed} weighing ${session.pendingData.petWeight} kg.`;
 
         if (session.completedServices.length === 0) {
             session.state = STATES.TRANSFER;
@@ -409,10 +433,14 @@ function handlePetDetails(session, message) {
         }
 
         session.state = STATES.VERIFY_PHONE;
-        return `${petResponse} But before I transfer you, I have a phone number ending in ${session.pendingData.last4Digits} on file. Is this the correct number for WhatsApp?`;
+        const last4 = session.pendingData.last4Digits;
+        return {
+            text: `${petResponse} But before I transfer you, I have a phone number ending in ${displayPhone(last4)} on file. Is this the correct number for WhatsApp?`,
+            speech: `${petResponse} But before I transfer you, I have a phone number ending in ${speakPhone(last4)} on file. Is this the correct number for WhatsApp?`
+        };
     }
 
-    return "Could you please tell me your pet's breed and approximate weight in kilograms?";
+    return `What is the approximate weight of your ${session.pendingData.petBreed} in kilograms?`;
 }
 
 /**
@@ -431,10 +459,18 @@ function handleVerifyPhone(session, lower) {
     const numberMatch = lower.match(/(\d{10})/);
     if (numberMatch) {
         session.state = STATES.WHATSAPP_CONFIRM;
-        return `Thank you. I've updated your number ending in ${numberMatch[1].slice(-4)}. Shall I send the summary now?`;
+        const last4 = numberMatch[1].slice(-4);
+        return {
+            text: `Thank you. I've updated your number ending in ${displayPhone(last4)}. Shall I send the summary now?`,
+            speech: `Thank you. I've updated your number ending in ${speakPhone(last4)}. Shall I send the summary now?`
+        };
     }
 
-    return `Is the number ending in ${session.pendingData.last4Digits} correct for WhatsApp? Please say yes or no.`;
+    const last4 = session.pendingData.last4Digits;
+    return {
+        text: `Is the number ending in ${displayPhone(last4)} correct for WhatsApp? Please say yes or no.`,
+        speech: `Is the number ending in ${speakPhone(last4)} correct for WhatsApp? Please say yes or no.`
+    };
 }
 
 /**
@@ -442,13 +478,11 @@ function handleVerifyPhone(session, lower) {
  */
 function handleWhatsappConfirm(session, lower) {
     if (isPositive(lower)) {
-        if (session.pendingData.petBreed || session.unknownRequests.length > 0) {
-            session.state = STATES.TRANSFER;
-            return `Perfect! I'm sending you a WhatsApp message with your booking summary including: ${session.completedServices.map(s => s.details).join(', ')}. Please check your phone for the message. Now, I'll transfer you to our specialist team. Please hold for a moment.`;
-        }
-
-        session.state = STATES.COMPLETED;
-        return `Perfect! I'm sending you a WhatsApp message with your booking summary. Thank you for calling Brilyant Airlines, ${session.customerName}! Have a wonderful flight!`;
+        session.state = STATES.WAITING_WHATSAPP_RECEIPT;
+        const servicesSummary = session.completedServices.length > 0
+            ? ` including: ${session.completedServices.map(s => s.details).join(', ')}`
+            : '';
+        return `Perfect! I'm sending you a WhatsApp message with your booking summary${servicesSummary}. Please check your phone and let me know once you've received it.`;
     }
 
     if (isNegative(lower) || lower.includes('else') || lower.includes('more')) {
@@ -470,6 +504,40 @@ function handleWhatsappConfirm(session, lower) {
 }
 
 /**
+ * Handle WhatsApp receipt confirmation
+ */
+function handleWhatsappReceipt(session, lower) {
+    if (isPositive(lower) || lower.includes('received') || lower.includes('got it') || lower.includes('yes')) {
+        if (session.pendingData.petBreed || session.unknownRequests.length > 0) {
+            session.state = STATES.TRANSFER;
+            return `Wonderful! I'm glad you received it. Now, I'll transfer you to our specialist team for the pet travel arrangements. Please hold for a moment.`;
+        }
+
+        session.state = STATES.COMPLETED;
+        return `Wonderful! I'm glad you received the summary. Is there anything else I can help you with today, ${session.customerName}?`;
+    }
+
+    if (isNegative(lower) || lower.includes('not yet') || lower.includes('didn\'t') || lower.includes('no')) {
+        return `No worries, please give it a moment. WhatsApp messages can sometimes take a few seconds. Please let me know once you see it on your phone.`;
+    }
+
+    if (lower.includes('else') || lower.includes('more') || lower.includes('another') || lower.includes('that\'s all') || lower.includes('nothing')) {
+        if (lower.includes('that\'s all') || lower.includes('nothing') || lower.includes('no thank')) {
+            if (session.pendingData.petBreed || session.unknownRequests.length > 0) {
+                session.state = STATES.TRANSFER;
+                return `Alright! I'll now transfer you to our specialist team. Please hold for a moment.`;
+            }
+            session.state = STATES.COMPLETED;
+            return `Thank you for calling Brilyant Airlines, ${session.customerName}! Have a wonderful flight!`;
+        }
+        session.state = STATES.WAITING_SERVICE_CHOICE;
+        return "Sure! What else would you like help with?";
+    }
+
+    return `Have you received the WhatsApp message with your booking summary? Please let me know.`;
+}
+
+/**
  * Handle transfer
  */
 function handleTransfer(session, message) {
@@ -482,7 +550,7 @@ function handleTransfer(session, message) {
  */
 function generateWhatsappSummary(session) {
     let summary = `🛫 Brilyant Airlines Booking Summary\n\n`;
-    summary += `PNR: ${session.pnr}\n`;
+    summary += `PNR: ${maskPNR(session.pnr)}\n`;
     summary += `Passenger: ${session.customerName}\n`;
 
     if (session.booking) {
@@ -519,7 +587,10 @@ function generateWhatsappSummary(session) {
  * Get greeting message
  */
 function getGreetingMessage() {
-    return "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?";
+    return {
+        text: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?",
+        speech: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?"
+    };
 }
 
 module.exports = {

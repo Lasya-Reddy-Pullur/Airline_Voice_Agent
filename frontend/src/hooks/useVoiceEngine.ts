@@ -59,7 +59,7 @@ interface SpeechRecognitionInstance {
 }
 
 interface SpeechRecognitionConstructor {
-  new (): SpeechRecognitionInstance;
+  new(): SpeechRecognitionInstance;
 }
 
 // Clean transcript helper - defined outside hook for hoisting
@@ -283,6 +283,12 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
         // Ignore stop errors
       }
     }
+    // Clear pending transcript and timer to prevent delayed firing
+    finalTranscriptRef.current = "";
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
     setState((prev) => ({ ...prev, isListening: false }));
   }, []);
 
@@ -340,7 +346,7 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
       synthesisRef.current.cancel();
     }
     if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current.close().catch(() => { });
       audioContextRef.current = null;
     }
     setState((prev) => ({ ...prev, isSpeaking: false }));
@@ -392,7 +398,7 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
           if (audioContextRef.current === ctx) {
             oscillator1.stop();
             oscillator2.stop();
-            ctx.close().catch(() => {});
+            ctx.close().catch(() => { });
             audioContextRef.current = null;
           }
           resolve();

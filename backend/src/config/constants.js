@@ -18,8 +18,10 @@ const STATES = {
     WHEELCHAIR_NAME: 'wheelchair_name',
     WHEELCHAIR_TYPE: 'wheelchair_type',
     PET_DETAILS: 'pet_details',
+    PET_WEIGHT: 'pet_weight',
     VERIFY_PHONE: 'verify_phone',
     WHATSAPP_CONFIRM: 'whatsapp_confirm',
+    WAITING_WHATSAPP_RECEIPT: 'waiting_whatsapp_receipt',
     TRANSFER: 'transfer',
     CONNECTING: 'connecting',
     COMPLETED: 'completed'
@@ -40,9 +42,9 @@ const SERVICE_KEYWORDS = {
 // Pricing configuration
 const PRICING = {
     seat: {
-        window: { price: 200, seatId: '14A' },
+        window: { price: 2000, seatId: '14A' },
         aisle: { price: 150, seatId: '14C' },
-        legroom: { price: 800, seatId: '12A' }
+        legroom: { price: 3000, seatId: '12A' }
     },
     baggage: {
         pricePerUnit: 500,

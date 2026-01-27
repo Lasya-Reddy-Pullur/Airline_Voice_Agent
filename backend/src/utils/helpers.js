@@ -94,11 +94,42 @@ function extractWeight(message) {
     return match ? parseInt(match[1]) : null;
 }
 
+/**
+ * Format phone number for display
+ * @param {string} digits - Phone digits
+ * @returns {string}
+ */
+function displayPhone(digits) {
+    return "******" + digits;
+}
+
+/**
+ * Format phone number for speech (spaced out digits)
+ * @param {string} digits - Phone digits
+ * @returns {string}
+ */
+function speakPhone(digits) {
+    if (!digits) return "";
+    return digits.split('').join(' ');
+}
+
+/**
+ * Mask PNR for display
+ * @param {string} pnr - PNR string
+ * @returns {string}
+ */
+function maskPNR(pnr) {
+    return "******";
+}
+
 module.exports = {
     isPositive,
     isNegative,
     extractPNR,
     extractName,
     generateLast4Digits,
-    extractWeight
+    extractWeight,
+    displayPhone,
+    speakPhone,
+    maskPNR
 };
