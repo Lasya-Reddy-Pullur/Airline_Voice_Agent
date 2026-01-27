@@ -2,10 +2,56 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Badge } from '../ui/badge';
 import { useState, useEffect, useRef } from 'react';
 
+// PNR patterns - EXACT format: 3 letters + 3 digits (e.g., ABC123)
+// Also handles voice recognition variants with spaces
+// Pattern 1: Standard PNR - ABC123
+const PNR_PATTERN_STANDARD = /\b[A-Z]{3}\d{3}\b/gi;
+// Pattern 2: Voice recognition with space - ABC 123
+const PNR_PATTERN_WITH_SPACE = /\b[A-Z]{3}\s+\d{3}\b/gi;
+// Pattern 3: Fully spaced out from voice - A B C 1 2 3
+const PNR_PATTERN_LETTER_BY_LETTER = /\b[A-Z]\s+[A-Z]\s+[A-Z]\s+\d\s+\d\s+\d\b/gi;
+
+// Function to mask PNR numbers in text
+function maskPNRNumbers(text: string): { maskedText: string; hasPNR: boolean } {
+    let maskedText = text;
+    let hasPNR = false;
+
+    // Check and mask standard 6-char PNR (ABC123)
+    if (PNR_PATTERN_STANDARD.test(maskedText)) {
+        hasPNR = true;
+        maskedText = maskedText.replace(PNR_PATTERN_STANDARD, '******');
+    }
+
+    // Reset regex lastIndex for reuse
+    PNR_PATTERN_STANDARD.lastIndex = 0;
+
+    // Check and mask PNR with single space (ABC 123)
+    if (PNR_PATTERN_WITH_SPACE.test(maskedText)) {
+        hasPNR = true;
+        maskedText = maskedText.replace(PNR_PATTERN_WITH_SPACE, '******');
+    }
+
+    // Reset regex lastIndex for reuse
+    PNR_PATTERN_WITH_SPACE.lastIndex = 0;
+
+    // Check and mask letter-by-letter PNR (A B C 1 2 3)
+    if (PNR_PATTERN_LETTER_BY_LETTER.test(maskedText)) {
+        hasPNR = true;
+        maskedText = maskedText.replace(PNR_PATTERN_LETTER_BY_LETTER, '******');
+    }
+
+    // Reset regex lastIndex for reuse
+    PNR_PATTERN_LETTER_BY_LETTER.lastIndex = 0;
+
+    return { maskedText, hasPNR };
+}
+
+
 interface Message {
     id: string;
     role: 'agent' | 'customer';
     text: string;
+    originalText?: string; // Store original for reference if needed
 }
 
 interface ResponseCardProps {
@@ -46,11 +92,15 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
     const [turnId, setTurnId] = useState(0);
     const [lastMessages, setLastMessages] = useState<Message[]>([]);
     const prevTextRef = useRef(text);
+    const prevUserInputRef = useRef('');
     const isIdle = text === "Click the button below to start a conversation";
 
     useEffect(() => {
         // Detect turn change
         const turnChanged = prevTextRef.current !== '' && text === '' && !isIdle;
+
+        // Check if user input contains PNR to mask
+        const { maskedText: maskedUserInput } = maskPNRNumbers(userInput || '');
 
         // Defer the state updates to avoid "cascading renders" lint error
         const timeout = setTimeout(() => {
@@ -65,7 +115,13 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
                     currentMessages.push({ id: `agent-${currentTurnId}`, role: 'agent', text: text });
                 }
                 if (userInput) {
-                    currentMessages.push({ id: `user-${currentTurnId}`, role: 'customer', text: userInput });
+                    // Use masked user input for display
+                    currentMessages.push({
+                        id: `user-${currentTurnId}`,
+                        role: 'customer',
+                        text: maskedUserInput,
+                        originalText: userInput // Keep original for reference if needed
+                    });
                 }
                 setLastMessages(currentMessages);
             } else if (isIdle) {
@@ -74,6 +130,7 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
         }, 0);
 
         prevTextRef.current = text;
+        prevUserInputRef.current = userInput || '';
         return () => clearTimeout(timeout);
     }, [text, userInput, isIdle, turnId]);
 
