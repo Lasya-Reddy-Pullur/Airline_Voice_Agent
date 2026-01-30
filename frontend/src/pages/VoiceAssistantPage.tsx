@@ -43,6 +43,10 @@ export function VoiceAssistantPage() {
         // Also handle the 10-digit phone number separately but only if it matches exactly
         masked = masked.replace(/\b\d{10}\b/g, '**********');
 
+        // Mask company/brand names (case-insensitive)
+        masked = masked.replace(/brilyant/gi, '*****');
+        masked = masked.replace(/outsrive/gi, '*****');
+
         return masked;
     };
 
@@ -106,7 +110,8 @@ export function VoiceAssistantPage() {
 
     const typeWriter = (text: string, callback?: () => void) => {
         if (typewriterRef.current) clearInterval(typewriterRef.current);
-        const cleanText = text.trim();
+        // Apply masking to the text before displaying
+        const cleanText = maskSensitiveInfo(text.trim());
         setResponseText('');
         let i = 0;
 

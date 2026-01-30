@@ -94,14 +94,28 @@ function handleName(session, message) {
 function handleServiceChoice(session, message) {
     const lower = message.toLowerCase();
 
+    console.log('[DEBUG] handleServiceChoice - Raw message:', message);
+    console.log('[DEBUG] handleServiceChoice - Lowercased:', lower);
+
+    // Define the correct order for processing services
+    const SERVICE_ORDER = ['seat', 'baggage', 'priority', 'wheelchair', 'pet'];
+
     // Detect all requested services
-    session.requestedServices = [];
+    const detectedServices = new Set();
 
     for (const [service, keywords] of Object.entries(SERVICE_KEYWORDS)) {
-        if (keywords.some(kw => lower.includes(kw))) {
-            session.requestedServices.push(service);
+        const matchedKeyword = keywords.find(kw => lower.includes(kw));
+        if (matchedKeyword) {
+            console.log(`[DEBUG] Service '${service}' matched by keyword: '${matchedKeyword}'`);
+            detectedServices.add(service);
         }
     }
+
+    // Sort services in the correct processing order
+    session.requestedServices = SERVICE_ORDER.filter(service => detectedServices.has(service));
+
+    console.log('[DEBUG] Detected services:', Array.from(detectedServices));
+    console.log('[DEBUG] Ordered requestedServices:', session.requestedServices);
 
     // Check for unknown requests
     const allKeywords = Object.values(SERVICE_KEYWORDS).flat();
@@ -189,12 +203,16 @@ function handleFlightConfirmation(session, lower) {
  * Start processing next service
  */
 function startNextService(session, prefix = "") {
+    console.log('[DEBUG] startNextService called');
+    console.log('[DEBUG] currentServiceIndex:', session.currentServiceIndex);
+    console.log('[DEBUG] requestedServices:', session.requestedServices);
+
     if (session.currentServiceIndex >= session.requestedServices.length) {
+        console.log('[DEBUG] All services processed, moving to phone verification');
         if (!session.pendingData.last4Digits) {
             session.pendingData.last4Digits = generateLast4Digits();
         }
 
-        session.state = STATES.VERIFY_PHONE;
         session.state = STATES.VERIFY_PHONE;
         const last4 = session.pendingData.last4Digits;
         return {
@@ -204,6 +222,7 @@ function startNextService(session, prefix = "") {
     }
 
     const service = session.requestedServices[session.currentServiceIndex];
+    console.log('[DEBUG] Processing service:', service);
 
     switch (service) {
         case 'seat':
@@ -227,6 +246,7 @@ function startNextService(session, prefix = "") {
             return `${prefix} For your pet, could you please tell me the breed?`;
 
         default:
+            console.log('[DEBUG] Unknown service, skipping:', service);
             session.currentServiceIndex++;
             return startNextService(session, prefix);
     }
@@ -588,8 +608,8 @@ function generateWhatsappSummary(session) {
  */
 function getGreetingMessage() {
     return {
-        text: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?",
-        speech: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your good name please?"
+        text: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your name please?",
+        speech: "Hello, welcome to Brilyant Airlines Customer Service. This is Riya speaking. May I know your name please?"
     };
 }
 

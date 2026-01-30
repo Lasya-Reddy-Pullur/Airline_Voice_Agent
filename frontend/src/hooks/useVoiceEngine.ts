@@ -59,7 +59,7 @@ interface SpeechRecognitionInstance {
 }
 
 interface SpeechRecognitionConstructor {
-  new (): SpeechRecognitionInstance;
+  new(): SpeechRecognitionInstance;
 }
 
 // Clean transcript helper - defined outside hook for hoisting
@@ -292,17 +292,56 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
     setState((prev) => ({ ...prev, isListening: false }));
   }, []);
 
-  const speak = useCallback(
-    async (
-      text: string,
-      gender: "female" | "male" = "female",
-    ): Promise<void> => {
-      if (!synthesisRef.current) return;
+  // Play a short beep/censor sound
+  const playBeep = useCallback((): Promise<void> => {
+    return new Promise((resolve) => {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) {
+          resolve();
+          return;
+        }
 
-      synthesisRef.current.cancel();
-      setState((prev) => ({ ...prev, isSpeaking: true }));
+        const ctx = new AudioContextClass();
+        const oscillator = ctx.createOscillator();
+        const gainNode = ctx.createGain();
 
+        // Censor beep frequency (1000Hz - classic censor beep)
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(1000, ctx.currentTime);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        // Short beep envelope (~300ms)
+        gainNode.gain.setValueAtTime(0, ctx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.02);
+        gainNode.gain.setValueAtTime(0.3, ctx.currentTime + 0.28);
+        gainNode.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.3);
+
+        oscillator.start();
+
+        setTimeout(() => {
+          oscillator.stop();
+          ctx.close().catch(() => { });
+          resolve();
+        }, 300);
+      } catch (error) {
+        console.error("Error playing beep:", error);
+        resolve();
+      }
+    });
+  }, []);
+
+  // Speak a single text segment
+  const speakSegment = useCallback(
+    (text: string, gender: "female" | "male" = "female"): Promise<void> => {
       return new Promise((resolve) => {
+        if (!synthesisRef.current || !text.trim()) {
+          resolve();
+          return;
+        }
+
         const utterance = new SpeechSynthesisUtterance(text);
 
         if (gender === "male" && maleVoiceRef.current) {
@@ -325,15 +364,8 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
         utterance.rate = utterance.rate || 1.0;
         utterance.volume = 1.0;
 
-        utterance.onend = () => {
-          setState((prev) => ({ ...prev, isSpeaking: false }));
-          resolve();
-        };
-
-        utterance.onerror = () => {
-          setState((prev) => ({ ...prev, isSpeaking: false }));
-          resolve();
-        };
+        utterance.onend = () => resolve();
+        utterance.onerror = () => resolve();
 
         synthesisRef.current!.speak(utterance);
       });
@@ -341,12 +373,49 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
     [],
   );
 
+  const speak = useCallback(
+    async (
+      text: string,
+      gender: "female" | "male" = "female",
+    ): Promise<void> => {
+      if (!synthesisRef.current) return;
+
+      synthesisRef.current.cancel();
+      setState((prev) => ({ ...prev, isSpeaking: true }));
+
+      // Split text at censored words (brilyant, outsrive) and PNR patterns - case insensitive
+      // PNR pattern: 6 alphanumeric characters (3 letters + 3 numbers or similar)
+      const censorPattern = /\b(brilyant|outsrive|[A-Z]{3}\d{3}|[A-Z]{2}\d{4}|[A-Z]\d{5}|\d{3}[A-Z]{3})\b/gi;
+      const segments = text.split(censorPattern);
+
+      // Process each segment
+      for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i];
+
+        // Check if this segment is a censored word or PNR
+        if (segment && censorPattern.test(segment)) {
+          // Play beep instead of speaking the word
+          await playBeep();
+        } else if (segment && segment.trim()) {
+          // Speak the regular text segment
+          await speakSegment(segment, gender);
+        }
+
+        // Reset the regex lastIndex for next iteration
+        censorPattern.lastIndex = 0;
+      }
+
+      setState((prev) => ({ ...prev, isSpeaking: false }));
+    },
+    [playBeep, speakSegment],
+  );
+
   const stopSpeaking = useCallback(() => {
     if (synthesisRef.current) {
       synthesisRef.current.cancel();
     }
     if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current.close().catch(() => { });
       audioContextRef.current = null;
     }
     setState((prev) => ({ ...prev, isSpeaking: false }));
@@ -398,7 +467,7 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
           if (audioContextRef.current === ctx) {
             oscillator1.stop();
             oscillator2.stop();
-            ctx.close().catch(() => {});
+            ctx.close().catch(() => { });
             audioContextRef.current = null;
           }
           resolve();

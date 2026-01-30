@@ -32,10 +32,10 @@ const KNOWN_SERVICES = ['seat', 'baggage', 'priority', 'wheelchair', 'pet'];
 
 // Service keywords for detection
 const SERVICE_KEYWORDS = {
-    seat: ['seat', 'window', 'aisle', 'legroom', 'sit'],
+    seat: ['seat', 'window', 'aisle', 'legroom', 'sit', 'select', 'selection', 'seating'],
     baggage: ['baggage', 'luggage', 'extra kg', 'bag', 'kilo'],
     priority: ['priority', 'check-in', 'boarding', 'fast track'],
-    wheelchair: ['wheelchair', 'special assistance', 'mobility', 'handicap'],
+    wheelchair: ['wheelchair', 'wheel chair', 'wheel-chair', 'special assistance', 'mobility', 'handicap', 'disabled', 'elderly assistance', 'mother needs', 'father needs', 'parent needs'],
     pet: ['pet', 'dog', 'cat', 'animal']
 };
 

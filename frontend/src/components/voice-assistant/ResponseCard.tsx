@@ -120,8 +120,7 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
             "guide you through the payment",
             "policy",
             "renewal",
-            "payment",
-            "Brilyant Airlines"
+            "payment"
         ];
 
         let processedText = content;
@@ -152,7 +151,7 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
                 </div>
                 <div className="flex flex-col py-1 gap-0.5 text-left">
                     <h2 className="text-[16px] font-bold text-[#101828] tracking-tight">Airline AI Agent</h2>
-                    <p className="text-[12px] font-medium text-[#6A7282]">Outstrive Voice AI</p>
+                    <p className="text-[12px] font-medium text-[#6A7282]">***** Voice AI</p>
                 </div>
             </div>
 
