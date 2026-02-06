@@ -40,8 +40,8 @@ export function VoiceAssistantPage() {
             return match;
         });
 
-        // Also handle the 10-digit phone number separately but only if it matches exactly
-        masked = masked.replace(/\b\d{10}\b/g, '**********');
+        // Also handle the 10-12 digit phone number separately
+        masked = masked.replace(/\b(91)?\d{10}\b/g, (match) => '*'.repeat(match.length));
 
         // Mask company/brand names (case-insensitive)
         masked = masked.replace(/brilyant/gi, '*****');
@@ -302,8 +302,8 @@ export function VoiceAssistantPage() {
 
                             {/* Contact Header */}
                             <div className="flex flex-col items-center mt-20 mb-0">
-                                <span className="text-[12px] font-bold text-gray-400 tracking-widest uppercase mb-1">AT&T</span>
-                                <span className="text-lg font-medium tracking-tight text-gray-800">+1 (803) 573-8363</span>
+                                <span className="text-[12px] font-bold text-gray-400 tracking-widest uppercase mb-1">***** Airlines</span>
+                                <span className="text-lg font-medium tracking-tight text-gray-800">+91 98********</span>
                             </div>
 
                             {/* Main Content Area */}

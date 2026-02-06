@@ -77,6 +77,8 @@ const cleanTranscript = (text: string): string => {
   cleaned = cleaned.replace(/d\s*e\s*f\s*4\s*5\s*6/gi, "DEF456");
   cleaned = cleaned.replace(/def\s*456/gi, "DEF456");
 
+  cleaned = cleaned.replace(/priority\s*checking/gi, "priority check-in");
+
   // Clean up extra spaces
   cleaned = cleaned.replace(/\s+/g, " ").trim();
 

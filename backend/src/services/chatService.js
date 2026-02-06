@@ -476,10 +476,11 @@ function handleVerifyPhone(session, lower) {
         return "Oh, I apologize. Could you please tell me your correct 10-digit mobile number?";
     }
 
-    const numberMatch = lower.match(/(\d{10})/);
+    const numberMatch = lower.match(/\b(91)?(\d{10})\b/);
     if (numberMatch) {
         session.state = STATES.WHATSAPP_CONFIRM;
-        const last4 = numberMatch[1].slice(-4);
+        const fullNumber = numberMatch[0];
+        const last4 = fullNumber.slice(-4);
         return {
             text: `Thank you. I've updated your number ending in ${displayPhone(last4)}. Shall I send the summary now?`,
             speech: `Thank you. I've updated your number ending in ${speakPhone(last4)}. Shall I send the summary now?`
