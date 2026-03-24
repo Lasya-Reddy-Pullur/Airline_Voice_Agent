@@ -1,90 +1,26 @@
 /**
- * Voice Engine - Optimized for natural conversation
+ * Voice Engine - Uses Sarvam AI API for speech recognition and synthesis
+ * Legacy frontend version (for non-React pages)
  */
 
 class VoiceEngine {
     constructor() {
-        this.recognition = null;
-        this.synthesis = window.speechSynthesis;
         this.isListening = false;
         this.isSpeaking = false;
-        this.selectedVoice = null;
+        this.mediaRecorder = null;
+        this.audioChunks = [];
+        this.stream = null;
+        this.audioContext = null;
+        this.analyser = null;
+        this.silenceDetector = null;
+        this.currentAudio = null;
 
         this.onResultCallback = null;
         this.onErrorCallback = null;
         this.onStartCallback = null;
         this.onEndCallback = null;
 
-        this.initRecognition();
-    }
-
-    initRecognition() {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-        if (!SpeechRecognition) {
-            console.warn('Speech recognition not supported');
-            return;
-        }
-
-        this.recognition = new SpeechRecognition();
-        this.recognition.continuous = true;  // Keep listening
-        this.recognition.interimResults = true;
-        this.recognition.lang = 'en-IN';
-        this.recognition.maxAlternatives = 1;
-
-        let finalTranscript = '';
-        let silenceTimer = null;
-
-        this.recognition.onresult = (event) => {
-            let interim = '';
-
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-                const result = event.results[i];
-                if (result.isFinal) {
-                    finalTranscript += result[0].transcript + ' ';
-                } else {
-                    interim += result[0].transcript;
-                }
-            }
-
-            // Show interim results
-            if (this.onResultCallback && interim) {
-                this.onResultCallback(interim, false, 0);
-            }
-
-            // On final result, wait for pause then send
-            if (finalTranscript) {
-                clearTimeout(silenceTimer);
-                silenceTimer = setTimeout(() => {
-                    if (finalTranscript.trim()) {
-                        const cleaned = this.cleanTranscript(finalTranscript.trim());
-                        if (this.onResultCallback) {
-                            this.onResultCallback(cleaned, true, 0.9);
-                        }
-                        finalTranscript = '';
-                    }
-                }, 1000); // Wait 1 second of silence
-            }
-        };
-
-        this.recognition.onerror = (event) => {
-            if (event.error !== 'aborted' && event.error !== 'no-speech') {
-                console.error('Speech error:', event.error);
-            }
-            if (this.onErrorCallback) {
-                this.onErrorCallback(event.error);
-            }
-        };
-
-        this.recognition.onstart = () => {
-            this.isListening = true;
-            if (this.onStartCallback) this.onStartCallback();
-        };
-
-        this.recognition.onend = () => {
-            this.isListening = false;
-            if (this.onEndCallback) this.onEndCallback();
-        };
+        this.API_BASE_URL = window.location.origin;
     }
 
     cleanTranscript(text) {
@@ -107,115 +43,237 @@ class VoiceEngine {
         return cleaned;
     }
 
-    async initVoices() {
-        return new Promise((resolve) => {
-            const loadVoices = () => {
-                const voices = this.synthesis.getVoices();
+    async sendToSTT(audioBlob) {
+        try {
+            const formData = new FormData();
+            formData.append('audio', audioBlob, 'recording.wav');
+            formData.append('language', 'en-IN');
 
-                // Find best quality voices
-                this.availableVoices = voices.filter(v => v.lang.startsWith('en'));
+            const response = await fetch(`${this.API_BASE_URL}/api/sarvam/stt`, {
+                method: 'POST',
+                body: formData
+            });
 
-                // Restore original voice preference for Agent (likely Female)
-                // We use 'selectedVoice' as the variable name to be 100% consistent with original code
-                this.selectedVoice =
-                    voices.find(v => v.name.includes('Google') && v.lang.includes('en')) ||
-                    voices.find(v => v.name.includes('Samantha')) ||
-                    voices.find(v => v.name.includes('Microsoft') && v.name.includes('Zira')) ||
-                    voices.find(v => v.lang === 'en-IN') ||
-                    voices.find(v => v.lang.startsWith('en')) ||
-                    voices[0];
-
-                // Try to find a specific male voice (User)
-                // We prioritize high-quality Mac voices if available
-                this.maleVoice =
-                    voices.find(v => v.name === 'Evan') || // US Enhanced
-                    voices.find(v => v.name === 'Nathan') || // US Enhanced
-                    voices.find(v => v.name === 'Rishi') || // Indian English (Natural)
-                    voices.find(v => v.name.includes('Google') && v.name.includes('Male')) ||
-                    voices.find(v => v.name.includes('Daniel')) || // UK Enhanced
-                    voices.find(v => v.name.includes('Male')) ||
-                    this.availableVoices.find(v => v.name !== this.selectedVoice?.name) ||
-                    this.availableVoices[1] ||
-                    this.selectedVoice;
-
-                console.log('Agent Voice (Original):', this.selectedVoice?.name);
-                console.log('User Voice (Male):', this.maleVoice?.name);
-                resolve();
-            };
-
-            if (this.synthesis.getVoices().length) {
-                loadVoices();
-            } else {
-                this.synthesis.onvoiceschanged = loadVoices;
-                setTimeout(loadVoices, 500);
+            if (!response.ok) {
+                throw new Error(`STT request failed: ${response.status}`);
             }
-        });
-    }
 
-    startListening() {
-        if (this.recognition && !this.isListening && !this.isSpeaking) {
-            try {
-                this.recognition.start();
-                return true;
-            } catch (e) {
-                return false;
+            const data = await response.json();
+            const transcript = data.transcript || '';
+
+            if (transcript.trim() && this.onResultCallback) {
+                const cleaned = this.cleanTranscript(transcript.trim());
+                this.onResultCallback(cleaned, true, 0.9);
+            }
+        } catch (error) {
+            console.error('Sarvam STT Error:', error);
+            if (this.onErrorCallback) {
+                this.onErrorCallback('stt-error');
             }
         }
-        return false;
+    }
+
+    startSilenceDetection() {
+        if (!this.analyser) return;
+
+        const analyser = this.analyser;
+        const bufferLength = analyser.frequencyBinCount;
+        const dataArray = new Uint8Array(bufferLength);
+        let silentFrames = 0;
+        const SILENCE_THRESHOLD = 15;
+        const SILENCE_FRAMES = 12; // ~1.2s at 100ms intervals
+        let hasSpoken = false;
+
+        this.silenceDetector = setInterval(() => {
+            if (!this.isListening) return;
+
+            analyser.getByteFrequencyData(dataArray);
+            const average = dataArray.reduce((a, b) => a + b, 0) / bufferLength;
+
+            if (average > SILENCE_THRESHOLD) {
+                silentFrames = 0;
+                hasSpoken = true;
+            } else {
+                silentFrames++;
+            }
+
+            if (hasSpoken && silentFrames >= SILENCE_FRAMES) {
+                silentFrames = 0;
+                hasSpoken = false;
+
+                if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+                    this.mediaRecorder.stop();
+                }
+            }
+        }, 100);
+    }
+
+    async startRecording(stream) {
+        this.audioChunks = [];
+
+        let mimeType = 'audio/webm';
+        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+            mimeType = 'audio/webm;codecs=opus';
+        } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+            mimeType = 'audio/mp4';
+        }
+
+        const mediaRecorder = new MediaRecorder(stream, { mimeType });
+
+        mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0) {
+                this.audioChunks.push(event.data);
+            }
+        };
+
+        mediaRecorder.onstop = async () => {
+            if (this.audioChunks.length > 0) {
+                const audioBlob = new Blob(this.audioChunks, { type: mimeType });
+                if (audioBlob.size > 1000) {
+                    await this.sendToSTT(audioBlob);
+                }
+            }
+
+            // Restart if still listening
+            if (this.isListening && stream.active) {
+                this.audioChunks = [];
+                try {
+                    const newRecorder = new MediaRecorder(stream, { mimeType });
+                    newRecorder.ondataavailable = mediaRecorder.ondataavailable;
+                    newRecorder.onstop = mediaRecorder.onstop;
+                    this.mediaRecorder = newRecorder;
+                    newRecorder.start(250);
+                } catch (e) {
+                    console.error('Failed to restart recording:', e);
+                }
+            }
+        };
+
+        this.mediaRecorder = mediaRecorder;
+        mediaRecorder.start(250);
+    }
+
+    async startListening() {
+        if (this.isListening || this.isSpeaking) return false;
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    sampleRate: 16000
+                }
+            });
+
+            this.stream = stream;
+            this.isListening = true;
+
+            // Set up audio analysis for silence detection
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (AudioContextClass) {
+                const audioCtx = new AudioContextClass();
+                const source = audioCtx.createMediaStreamSource(stream);
+                const analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                source.connect(analyser);
+                this.audioContext = audioCtx;
+                this.analyser = analyser;
+            }
+
+            await this.startRecording(stream);
+            this.startSilenceDetection();
+
+            if (this.onStartCallback) this.onStartCallback();
+            console.log('Sarvam AI speech recognition started');
+            return true;
+        } catch (e) {
+            console.error('Error starting listening:', e);
+            if (this.onErrorCallback) this.onErrorCallback('microphone-error');
+            return false;
+        }
     }
 
     stopListening() {
-        if (this.recognition) {
-            try {
-                this.recognition.stop();
-            } catch (e) { }
-        }
         this.isListening = false;
+
+        if (this.silenceDetector) {
+            clearInterval(this.silenceDetector);
+            this.silenceDetector = null;
+        }
+
+        if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+            try { this.mediaRecorder.stop(); } catch (e) { }
+        }
+
+        if (this.audioContext) {
+            this.audioContext.close().catch(() => { });
+            this.audioContext = null;
+            this.analyser = null;
+        }
+
+        if (this.stream) {
+            this.stream.getTracks().forEach(track => track.stop());
+            this.stream = null;
+        }
+
+        this.audioChunks = [];
+        if (this.onEndCallback) this.onEndCallback();
     }
 
     async speak(text, gender = 'female') {
-        this.synthesis.cancel();
         this.isSpeaking = true;
 
-        return new Promise((resolve) => {
-            const utterance = new SpeechSynthesisUtterance(text);
+        try {
+            const response = await fetch(`${this.API_BASE_URL}/api/sarvam/tts`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    text: text.trim(),
+                    speaker: 'ritu',
+                    language: 'en-IN'
+                })
+            });
 
-            if (gender === 'male' && this.maleVoice) {
-                utterance.voice = this.maleVoice;
-                // Adjust for more natural male voice
-                if (this.maleVoice.name === 'Rishi' || this.maleVoice.name.includes('Google')) {
-                    utterance.pitch = 1.0; // Natural pitch for these high quality voices
-                    utterance.rate = 1.0;
-                } else {
-                    utterance.pitch = 0.95; // Slightly deeper for others
-                    utterance.rate = 1.05; // Slightly faster for fluency
-                }
-            } else if (this.selectedVoice) {
-                // Use the exact original voice logic for Assistant
-                utterance.voice = this.selectedVoice;
-                utterance.pitch = 1.0;
+            if (!response.ok) {
+                throw new Error(`TTS request failed: ${response.status}`);
             }
 
-            // Default rate/volume if not set above
-            if (!utterance.rate) utterance.rate = 1.0;
-            utterance.volume = 1.0;
+            const data = await response.json();
 
-            utterance.onend = () => {
+            if (data.audios && data.audios.length > 0) {
+                const audioBase64 = data.audios[0];
+                const audioSrc = `data:audio/wav;base64,${audioBase64}`;
+                const audio = new Audio(audioSrc);
+                this.currentAudio = audio;
+
+                await new Promise((resolve) => {
+                    audio.onended = () => {
+                        this.currentAudio = null;
+                        this.isSpeaking = false;
+                        resolve();
+                    };
+                    audio.onerror = () => {
+                        this.currentAudio = null;
+                        this.isSpeaking = false;
+                        resolve();
+                    };
+                    audio.play();
+                });
+            } else {
                 this.isSpeaking = false;
-                resolve();
-            };
-
-            utterance.onerror = () => {
-                this.isSpeaking = false;
-                resolve();
-            };
-
-            this.synthesis.speak(utterance);
-        });
+            }
+        } catch (error) {
+            console.error('Sarvam TTS Error:', error);
+            this.isSpeaking = false;
+        }
     }
 
     stopSpeaking() {
-        this.synthesis.cancel();
+        if (this.currentAudio) {
+            this.currentAudio.pause();
+            this.currentAudio.currentTime = 0;
+            this.currentAudio = null;
+        }
         this.isSpeaking = false;
     }
 
@@ -238,31 +296,23 @@ class VoiceEngine {
                 const oscillator2 = ctx.createOscillator();
                 const gainNode = ctx.createGain();
 
-                // Standard US Ringback tone frequencies (440Hz + 480Hz)
                 oscillator1.type = 'sine';
                 oscillator1.frequency.setValueAtTime(440, ctx.currentTime);
-
                 oscillator2.type = 'sine';
                 oscillator2.frequency.setValueAtTime(480, ctx.currentTime);
 
-                // Connect oscillators to gain node
                 oscillator1.connect(gainNode);
                 oscillator2.connect(gainNode);
-
-                // Connect gain to output
                 gainNode.connect(ctx.destination);
 
-                // Volume envelope for a single ring (2 seconds)
                 gainNode.gain.setValueAtTime(0, ctx.currentTime);
-                gainNode.gain.linearRampToValueAtTime(0.1, ctx.currentTime + 0.1); // Fade in
+                gainNode.gain.linearRampToValueAtTime(0.1, ctx.currentTime + 0.1);
                 gainNode.gain.setValueAtTime(0.1, ctx.currentTime + 1.8);
-                gainNode.gain.linearRampToValueAtTime(0, ctx.currentTime + 2.0); // Fade out
+                gainNode.gain.linearRampToValueAtTime(0, ctx.currentTime + 2.0);
 
-                // Start oscillators
                 oscillator1.start();
                 oscillator2.start();
 
-                // Stop after 2 seconds
                 setTimeout(() => {
                     oscillator1.stop();
                     oscillator2.stop();
@@ -277,7 +327,7 @@ class VoiceEngine {
     }
 
     isSupported() {
-        return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+        return !!navigator.mediaDevices;
     }
 }
 

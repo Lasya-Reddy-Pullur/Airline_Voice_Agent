@@ -1,8 +1,11 @@
 /**
  * Voice Engine Hook - React hook for speech recognition and synthesis
+ * Uses Sarvam AI API for both STT and TTS (via backend proxy)
  */
 
 import { useState, useCallback, useRef, useEffect } from "react";
+
+const API_BASE_URL = "http://localhost:3000";
 
 interface VoiceEngineState {
   isListening: boolean;
@@ -16,57 +19,24 @@ interface VoiceEngineCallbacks {
   onStart?: () => void;
   onEnd?: () => void;
   onError?: (error: string) => void;
+  onTranscribing?: () => void;
 }
 
-// Web Speech API types
-interface SpeechRecognitionResultItem {
-  transcript: string;
-  confidence: number;
+export interface SpeakOptions {
+  onPlaybackStart?: (audioDurationSec: number) => void;
 }
 
-interface SpeechRecognitionResult {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionResultItem;
+// Extend Window interface
+declare global {
+  interface Window {
+    webkitAudioContext?: typeof AudioContext;
+  }
 }
 
-interface SpeechRecognitionResultList {
-  length: number;
-  [index: number]: SpeechRecognitionResult;
-}
-
-interface SpeechRecognitionEventCustom {
-  resultIndex: number;
-  results: SpeechRecognitionResultList;
-}
-
-interface SpeechRecognitionErrorEvent {
-  error: string;
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  maxAlternatives: number;
-  onresult: ((event: SpeechRecognitionEventCustom) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-interface SpeechRecognitionConstructor {
-  new(): SpeechRecognitionInstance;
-}
-
-// Clean transcript helper - defined outside hook for hoisting
+// Clean transcript helper
 const cleanTranscript = (text: string): string => {
   let cleaned = text;
 
-  // PNR patterns - common misrecognitions
   cleaned = cleaned.replace(/a\s*b\s*c\s*1\s*2\s*3/gi, "ABC123");
   cleaned = cleaned.replace(/abc\s*123/gi, "ABC123");
   cleaned = cleaned.replace(/a\s*b\s*c\s*one\s*two\s*three/gi, "ABC123");
@@ -79,226 +49,266 @@ const cleanTranscript = (text: string): string => {
 
   cleaned = cleaned.replace(/priority\s*checking/gi, "priority check-in");
 
-  // Clean up extra spaces
   cleaned = cleaned.replace(/\s+/g, " ").trim();
 
   return cleaned;
 };
 
-// Extend Window interface
-declare global {
-  interface Window {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-    webkitAudioContext?: typeof AudioContext;
-  }
+/**
+ * Derive the correct file extension from a MIME type so Sarvam
+ * sees a filename consistent with the actual audio codec.
+ */
+function extensionForMime(mime: string): string {
+  const base = mime.split(";")[0].trim();
+  if (base === "audio/mp4") return "mp4";
+  if (base === "audio/ogg") return "ogg";
+  return "webm";
 }
 
 export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
   const [state, setState] = useState<VoiceEngineState>({
     isListening: false,
     isSpeaking: false,
-    isSupported:
-      typeof window !== "undefined" &&
-      !!(window.SpeechRecognition || window.webkitSpeechRecognition),
+    isSupported: typeof window !== "undefined" && !!navigator.mediaDevices,
     interimTranscript: "",
   });
 
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const synthesisRef = useRef<SpeechSynthesis | null>(null);
-  const selectedVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
-  const maleVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const finalTranscriptRef = useRef<string>("");
   const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const silenceDetectorRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
+  const isListeningRef = useRef(false);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const callbacksRef = useRef(callbacks);
+  const activeMimeRef = useRef("audio/webm");
 
-  // Keep callbacks ref updated
   useEffect(() => {
     callbacksRef.current = callbacks;
   }, [callbacks]);
 
-  // Initialize voices
-  const initVoices = useCallback(() => {
-    const loadVoices = () => {
-      if (!synthesisRef.current) return;
+  /**
+   * Send recorded audio to Sarvam STT via backend proxy.
+   * Uses the actual recorder MIME type for the filename extension
+   * so Sarvam can decode the file correctly.
+   */
+  const sendToSTT = useCallback(async (audioBlob: Blob) => {
+    try {
+      callbacksRef.current.onTranscribing?.();
+      const ext = extensionForMime(audioBlob.type || activeMimeRef.current);
+      const formData = new FormData();
+      formData.append("audio", audioBlob, `recording.${ext}`);
+      formData.append("language", "en-IN");
 
-      const voices = synthesisRef.current.getVoices();
+      const response = await fetch(`${API_BASE_URL}/api/sarvam/stt`, {
+        method: "POST",
+        body: formData,
+      });
 
-      // Find best quality voices
-      const availableVoices = voices.filter((v: SpeechSynthesisVoice) =>
-        v.lang.startsWith("en"),
-      );
+      if (!response.ok) {
+        throw new Error(`STT request failed: ${response.status}`);
+      }
 
-      // Female voice for agent
-      selectedVoiceRef.current =
-        voices.find(
-          (v: SpeechSynthesisVoice) =>
-            v.name.includes("Google") && v.lang.includes("en"),
-        ) ||
-        voices.find((v: SpeechSynthesisVoice) => v.name.includes("Samantha")) ||
-        voices.find(
-          (v: SpeechSynthesisVoice) =>
-            v.name.includes("Microsoft") && v.name.includes("Zira"),
-        ) ||
-        voices.find((v: SpeechSynthesisVoice) => v.lang === "en-IN") ||
-        voices.find((v: SpeechSynthesisVoice) => v.lang.startsWith("en")) ||
-        voices[0];
+      const data = await response.json();
+      const transcript = data.transcript || "";
 
-      // Male voice for user
-      maleVoiceRef.current =
-        voices.find((v: SpeechSynthesisVoice) => v.name === "Evan") ||
-        voices.find((v: SpeechSynthesisVoice) => v.name === "Nathan") ||
-        voices.find((v: SpeechSynthesisVoice) => v.name === "Rishi") ||
-        voices.find(
-          (v: SpeechSynthesisVoice) =>
-            v.name.includes("Google") && v.name.includes("Male"),
-        ) ||
-        voices.find((v: SpeechSynthesisVoice) => v.name.includes("Daniel")) ||
-        voices.find((v: SpeechSynthesisVoice) => v.name.includes("Male")) ||
-        availableVoices.find(
-          (v: SpeechSynthesisVoice) =>
-            v.name !== selectedVoiceRef.current?.name,
-        ) ||
-        availableVoices[1] ||
-        selectedVoiceRef.current;
-
-      console.log("Agent Voice:", selectedVoiceRef.current?.name);
-      console.log("User Voice:", maleVoiceRef.current?.name);
-    };
-
-    if (synthesisRef.current?.getVoices().length) {
-      loadVoices();
-    } else if (synthesisRef.current) {
-      synthesisRef.current.onvoiceschanged = loadVoices;
-      setTimeout(loadVoices, 500);
+      if (transcript.trim()) {
+        const cleaned = cleanTranscript(transcript.trim());
+        callbacksRef.current.onResult?.(cleaned, true);
+      }
+    } catch (error) {
+      console.error("Sarvam STT Error:", error);
+      callbacksRef.current.onError?.("stt-error");
     }
   }, []);
 
-  // Initialize recognition and synthesis
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  const startSilenceDetection = useCallback(() => {
+    if (!analyserRef.current) return;
 
-    synthesisRef.current = window.speechSynthesis;
+    const analyser = analyserRef.current;
+    const bufferLength = analyser.frequencyBinCount;
+    const dataArray = new Uint8Array(bufferLength);
+    let silentFrames = 0;
+    const SILENCE_THRESHOLD = 15;
+    const SILENCE_FRAMES = 12;
+    let hasSpoken = false;
 
-    const SpeechRecognitionClass =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
+    silenceDetectorRef.current = setInterval(() => {
+      if (!isListeningRef.current) return;
 
-    if (!SpeechRecognitionClass) {
-      console.warn("Speech recognition not supported");
-      return;
-    }
+      analyser.getByteFrequencyData(dataArray);
+      const average = dataArray.reduce((a, b) => a + b, 0) / bufferLength;
 
-    const recognition = new SpeechRecognitionClass();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = "en-IN";
-    recognition.maxAlternatives = 1;
-
-    recognition.onresult = (event: SpeechRecognitionEventCustom) => {
-      let interim = "";
-
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          finalTranscriptRef.current += result[0].transcript + " ";
-        } else {
-          interim += result[0].transcript;
-        }
+      if (average > SILENCE_THRESHOLD) {
+        silentFrames = 0;
+        hasSpoken = true;
+        setState((prev) => ({ ...prev, interimTranscript: "Listening..." }));
+        callbacksRef.current.onResult?.("Listening...", false);
+      } else {
+        silentFrames++;
       }
 
-      // Show interim results
-      if (interim) {
-        setState((prev) => ({ ...prev, interimTranscript: interim }));
-        callbacksRef.current.onResult?.(interim, false);
-      }
+      if (hasSpoken && silentFrames >= SILENCE_FRAMES) {
+        silentFrames = 0;
+        hasSpoken = false;
 
-      // On final result, wait for pause then send
-      if (finalTranscriptRef.current) {
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current);
+        if (
+          mediaRecorderRef.current &&
+          mediaRecorderRef.current.state === "recording"
+        ) {
+          mediaRecorderRef.current.stop();
         }
-        silenceTimerRef.current = setTimeout(() => {
-          if (finalTranscriptRef.current.trim()) {
-            const cleaned = cleanTranscript(finalTranscriptRef.current.trim());
-            callbacksRef.current.onResult?.(cleaned, true);
-            finalTranscriptRef.current = "";
+      }
+    }, 100);
+  }, []);
+
+  const startRecording = useCallback(
+    async (stream: MediaStream) => {
+      audioChunksRef.current = [];
+
+      let mimeType = "audio/webm";
+      if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+        mimeType = "audio/webm;codecs=opus";
+      } else if (MediaRecorder.isTypeSupported("audio/mp4")) {
+        mimeType = "audio/mp4";
+      }
+      activeMimeRef.current = mimeType;
+
+      const mediaRecorder = new MediaRecorder(stream, { mimeType });
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        if (audioChunksRef.current.length > 0) {
+          const baseMime = mimeType.split(";")[0].trim();
+          const audioBlob = new Blob(audioChunksRef.current, {
+            type: baseMime,
+          });
+
+          if (audioBlob.size > 1000) {
+            await sendToSTT(audioBlob);
           }
-        }, 1000);
-      }
-    };
+        }
 
-    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (event.error !== "aborted" && event.error !== "no-speech") {
-        console.error("Speech error:", event.error);
-      }
-      callbacksRef.current.onError?.(event.error);
-    };
+        if (isListeningRef.current && stream.active) {
+          audioChunksRef.current = [];
+          try {
+            const newRecorder = new MediaRecorder(stream, { mimeType });
+            newRecorder.ondataavailable = mediaRecorder.ondataavailable;
+            newRecorder.onstop = mediaRecorder.onstop;
+            mediaRecorderRef.current = newRecorder;
+            newRecorder.start(250);
+          } catch {
+            console.error("Failed to restart recording");
+          }
+        }
+      };
 
-    recognition.onstart = () => {
+      mediaRecorderRef.current = mediaRecorder;
+      mediaRecorder.start(250);
+    },
+    [sendToSTT],
+  );
+
+  const startListening = useCallback(async () => {
+    if (isListeningRef.current) return true;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          sampleRate: 16000,
+        },
+      });
+
+      streamRef.current = stream;
+      isListeningRef.current = true;
+
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) {
+        const audioCtx = new AudioContextClass();
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        audioContextRef.current = audioCtx;
+        analyserRef.current = analyser;
+      }
+
+      await startRecording(stream);
+      startSilenceDetection();
+
       setState((prev) => ({ ...prev, isListening: true }));
       callbacksRef.current.onStart?.();
-    };
 
-    recognition.onend = () => {
-      setState((prev) => ({ ...prev, isListening: false }));
-      callbacksRef.current.onEnd?.();
-    };
-
-    recognitionRef.current = recognition;
-
-    // Initialize voices
-    initVoices();
-
-    return () => {
-      if (silenceTimerRef.current) {
-        clearTimeout(silenceTimerRef.current);
-      }
-      try {
-        recognition.stop();
-      } catch {
-        // Ignore stop errors
-      }
-    };
-  }, [initVoices]);
-
-  const startListening = useCallback(() => {
-    if (recognitionRef.current) {
-      try {
-        // We try to start; if it's already started, it will throw an error we can ignore
-        recognitionRef.current.start();
-        console.log("Speech recognition started");
-        return true;
-      } catch {
-        // recognition already started or other error
-        return false;
-      }
+      return true;
+    } catch (error) {
+      console.error("Error starting listening:", error);
+      callbacksRef.current.onError?.("microphone-error");
+      return false;
     }
-    return false;
-  }, []);
+  }, [startRecording, startSilenceDetection]);
 
   const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
+    isListeningRef.current = false;
+
+    if (silenceDetectorRef.current) {
+      clearInterval(silenceDetectorRef.current);
+      silenceDetectorRef.current = null;
+    }
+
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
       try {
-        recognitionRef.current.stop();
+        mediaRecorderRef.current.stop();
       } catch {
-        // Ignore stop errors
+        // Ignore
       }
     }
-    // Clear pending transcript and timer to prevent delayed firing
-    finalTranscriptRef.current = "";
+
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+      analyserRef.current = null;
+    }
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
-    setState((prev) => ({ ...prev, isListening: false }));
+
+    audioChunksRef.current = [];
+
+    setState((prev) => ({
+      ...prev,
+      isListening: false,
+      interimTranscript: "",
+    }));
+    callbacksRef.current.onEnd?.();
   }, []);
 
-  // Play a short beep/censor sound
   const playBeep = useCallback((): Promise<void> => {
     return new Promise((resolve) => {
       try {
-        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const AudioContextClass =
+          window.AudioContext || window.webkitAudioContext;
         if (!AudioContextClass) {
           resolve();
           return;
@@ -308,14 +318,12 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
         const oscillator = ctx.createOscillator();
         const gainNode = ctx.createGain();
 
-        // Censor beep frequency (1000Hz - classic censor beep)
         oscillator.type = "sine";
         oscillator.frequency.setValueAtTime(1000, ctx.currentTime);
 
         oscillator.connect(gainNode);
         gainNode.connect(ctx.destination);
 
-        // Short beep envelope (~300ms)
         gainNode.gain.setValueAtTime(0, ctx.currentTime);
         gainNode.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.02);
         gainNode.gain.setValueAtTime(0.3, ctx.currentTime + 0.28);
@@ -325,7 +333,7 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
 
         setTimeout(() => {
           oscillator.stop();
-          ctx.close().catch(() => { });
+          ctx.close().catch(() => {});
           resolve();
         }, 300);
       } catch (error) {
@@ -335,90 +343,190 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
     });
   }, []);
 
-  // Speak a single text segment
-  const speakSegment = useCallback(
-    (text: string, gender: "female" | "male" = "female"): Promise<void> => {
-      return new Promise((resolve) => {
-        if (!synthesisRef.current || !text.trim()) {
-          resolve();
-          return;
+  /**
+   * Fetch TTS audio from Sarvam without playing it.
+   * Returns the Audio element and its duration, or null on failure.
+   */
+  const fetchTTSAudio = useCallback(
+    async (
+      text: string,
+    ): Promise<{ audio: HTMLAudioElement; durationSec: number } | null> => {
+      if (!text.trim()) return null;
+
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/sarvam/tts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: text.trim(),
+            speaker: "ritu",
+            language: "en-IN",
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`TTS request failed: ${response.status}`);
         }
 
-        const utterance = new SpeechSynthesisUtterance(text);
+        const data = await response.json();
+        if (!data.audios || data.audios.length === 0) return null;
 
-        if (gender === "male" && maleVoiceRef.current) {
-          utterance.voice = maleVoiceRef.current;
-          if (
-            maleVoiceRef.current.name === "Rishi" ||
-            maleVoiceRef.current.name.includes("Google")
-          ) {
-            utterance.pitch = 1.0;
-            utterance.rate = 1.0;
-          } else {
-            utterance.pitch = 0.95;
-            utterance.rate = 1.05;
+        const audio = new Audio(`data:audio/wav;base64,${data.audios[0]}`);
+
+        const durationSec = await new Promise<number>((resolve) => {
+          const tryResolve = () => {
+            const d = audio.duration;
+            resolve(Number.isFinite(d) ? d : 0);
+          };
+          if (audio.readyState >= 1 && Number.isFinite(audio.duration)) {
+            tryResolve();
+            return;
           }
-        } else if (selectedVoiceRef.current) {
-          utterance.voice = selectedVoiceRef.current;
-          utterance.pitch = 1.0;
+          audio.addEventListener("loadedmetadata", tryResolve, { once: true });
+          audio.addEventListener("error", () => resolve(0), { once: true });
+        });
+
+        return { audio, durationSec };
+      } catch (error) {
+        console.error("Sarvam TTS fetch error:", error);
+        return null;
+      }
+    },
+    [],
+  );
+
+  /**
+   * Play a pre-fetched Audio element. Resolves when playback ends.
+   */
+  const playAudioElement = useCallback(
+    (audio: HTMLAudioElement): Promise<void> => {
+      return new Promise(async (resolve) => {
+        currentAudioRef.current = audio;
+        audio.onended = () => {
+          currentAudioRef.current = null;
+          resolve();
+        };
+        audio.onerror = () => {
+          currentAudioRef.current = null;
+          resolve();
+        };
+        try {
+          await audio.play();
+        } catch {
+          currentAudioRef.current = null;
+          resolve();
         }
-
-        utterance.rate = utterance.rate || 1.0;
-        utterance.volume = 1.0;
-
-        utterance.onend = () => resolve();
-        utterance.onerror = () => resolve();
-
-        synthesisRef.current!.speak(utterance);
       });
     },
     [],
   );
 
+  type AudioSegment =
+    | { kind: "tts"; audio: HTMLAudioElement; durationSec: number }
+    | { kind: "beep"; durationSec: number };
+
+  const BEEP_DURATION_SEC = 0.3;
+
+  /**
+   * Pre-fetch all TTS segments in parallel and classify beep segments.
+   * Returns an ordered segment list and the total audio duration so the
+   * caller can synchronize the typewriter before any audio plays.
+   */
+  const prefetchSegments = useCallback(
+    async (
+      text: string,
+    ): Promise<{ segments: AudioSegment[]; totalDurationSec: number }> => {
+      const censorPattern =
+        /\b(brilyant|outsrive|[A-Z]{3}\d{3}|[A-Z]{2}\d{4}|[A-Z]\d{5}|\d{3}[A-Z]{3})\b/gi;
+      const rawSegments = text.split(censorPattern);
+
+      const fetchPromises: Promise<{
+        audio: HTMLAudioElement;
+        durationSec: number;
+      } | null>[] = [];
+      const plan: {
+        kind: "tts" | "beep" | "empty";
+        fetchIdx?: number;
+      }[] = [];
+
+      for (let i = 0; i < rawSegments.length; i++) {
+        const seg = rawSegments[i];
+        censorPattern.lastIndex = 0;
+
+        if (!seg || !seg.trim()) {
+          plan.push({ kind: "empty" });
+        } else if (censorPattern.test(seg)) {
+          plan.push({ kind: "beep" });
+        } else {
+          plan.push({ kind: "tts", fetchIdx: fetchPromises.length });
+          fetchPromises.push(fetchTTSAudio(seg));
+        }
+        censorPattern.lastIndex = 0;
+      }
+
+      const fetchResults = await Promise.all(fetchPromises);
+
+      const segments: AudioSegment[] = [];
+      let totalDurationSec = 0;
+
+      for (const entry of plan) {
+        if (entry.kind === "beep") {
+          segments.push({ kind: "beep", durationSec: BEEP_DURATION_SEC });
+          totalDurationSec += BEEP_DURATION_SEC;
+        } else if (entry.kind === "tts" && entry.fetchIdx !== undefined) {
+          const result = fetchResults[entry.fetchIdx];
+          if (result) {
+            segments.push({
+              kind: "tts",
+              audio: result.audio,
+              durationSec: result.durationSec,
+            });
+            totalDurationSec += result.durationSec;
+          }
+        }
+      }
+
+      return { segments, totalDurationSec };
+    },
+    [fetchTTSAudio],
+  );
+
+  /**
+   * Speak full text with beep/censor support.
+   * Pre-fetches all TTS segments in parallel, computes total duration,
+   * fires onPlaybackStart(totalDuration) right before the first segment
+   * plays, then plays everything sequentially.
+   */
   const speak = useCallback(
     async (
       text: string,
-      gender: "female" | "male" = "female",
+      _gender: "female" | "male" = "female",
+      options?: SpeakOptions,
     ): Promise<void> => {
-      if (!synthesisRef.current) return;
-
-      synthesisRef.current.cancel();
       setState((prev) => ({ ...prev, isSpeaking: true }));
 
-      // Split text at censored words (brilyant, outsrive) and PNR patterns - case insensitive
-      // PNR pattern: 6 alphanumeric characters (3 letters + 3 numbers or similar)
-      const censorPattern = /\b(brilyant|outsrive|[A-Z]{3}\d{3}|[A-Z]{2}\d{4}|[A-Z]\d{5}|\d{3}[A-Z]{3})\b/gi;
-      const segments = text.split(censorPattern);
+      const { segments, totalDurationSec } = await prefetchSegments(text);
 
-      // Process each segment
-      for (let i = 0; i < segments.length; i++) {
-        const segment = segments[i];
+      options?.onPlaybackStart?.(totalDurationSec);
 
-        // Check if this segment is a censored word or PNR
-        if (segment && censorPattern.test(segment)) {
-          // Play beep instead of speaking the word
+      for (const segment of segments) {
+        if (segment.kind === "beep") {
           await playBeep();
-        } else if (segment && segment.trim()) {
-          // Speak the regular text segment
-          await speakSegment(segment, gender);
+        } else if (segment.kind === "tts") {
+          await playAudioElement(segment.audio);
         }
-
-        // Reset the regex lastIndex for next iteration
-        censorPattern.lastIndex = 0;
       }
 
       setState((prev) => ({ ...prev, isSpeaking: false }));
     },
-    [playBeep, speakSegment],
+    [prefetchSegments, playBeep, playAudioElement],
   );
 
   const stopSpeaking = useCallback(() => {
-    if (synthesisRef.current) {
-      synthesisRef.current.cancel();
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => { });
-      audioContextRef.current = null;
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.currentTime = 0;
+      currentAudioRef.current = null;
     }
     setState((prev) => ({ ...prev, isSpeaking: false }));
   }, []);
@@ -434,44 +542,33 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
         }
 
         const ctx = new AudioContextClass();
-        audioContextRef.current = ctx;
+        const ringAudioCtx = ctx;
 
         const oscillator1 = ctx.createOscillator();
         const oscillator2 = ctx.createOscillator();
         const gainNode = ctx.createGain();
 
-        // Standard US Ringback tone frequencies (440Hz + 480Hz)
         oscillator1.type = "sine";
         oscillator1.frequency.setValueAtTime(440, ctx.currentTime);
-
         oscillator2.type = "sine";
         oscillator2.frequency.setValueAtTime(480, ctx.currentTime);
 
-        // Connect oscillators to gain node
         oscillator1.connect(gainNode);
         oscillator2.connect(gainNode);
-
-        // Connect gain to output
         gainNode.connect(ctx.destination);
 
-        // Volume envelope for a single ring (2 seconds)
         gainNode.gain.setValueAtTime(0, ctx.currentTime);
         gainNode.gain.linearRampToValueAtTime(0.1, ctx.currentTime + 0.1);
         gainNode.gain.setValueAtTime(0.1, ctx.currentTime + 1.8);
         gainNode.gain.linearRampToValueAtTime(0, ctx.currentTime + 2.0);
 
-        // Start oscillators
         oscillator1.start();
         oscillator2.start();
 
-        // Stop after 2 seconds
         setTimeout(() => {
-          if (audioContextRef.current === ctx) {
-            oscillator1.stop();
-            oscillator2.stop();
-            ctx.close().catch(() => { });
-            audioContextRef.current = null;
-          }
+          oscillator1.stop();
+          oscillator2.stop();
+          ringAudioCtx.close().catch(() => {});
           resolve();
         }, 2000);
       } catch (error) {
@@ -480,6 +577,13 @@ export function useVoiceEngine(callbacks: VoiceEngineCallbacks = {}) {
       }
     });
   }, []);
+
+  useEffect(() => {
+    return () => {
+      stopListening();
+      stopSpeaking();
+    };
+  }, [stopListening, stopSpeaking]);
 
   return {
     ...state,

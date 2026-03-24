@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { VoiceOrb, ResponseCard } from '@/components/voice-assistant';
 import { useVoiceEngine } from '@/hooks/useVoiceEngine';
+import type { SpeakOptions } from '@/hooks/useVoiceEngine';
 import { sendChatMessage } from '@/services/api';
 import { Card } from '@/components/ui/card';
 import { Iphone17Pro } from '@/components/ui/iphone-17-pro';
@@ -10,6 +11,11 @@ import { cn } from '@/lib/utils';
 
 type AppState = 'idle' | 'active' | 'listening' | 'speaking' | 'processing';
 type VoiceEngineReturn = ReturnType<typeof useVoiceEngine>;
+
+const MIN_CHAR_INTERVAL = 30;
+const MAX_CHAR_INTERVAL = 80;
+const FALLBACK_CHAR_INTERVAL = 50;
+const PLAYBACK_START_FALLBACK_MS = 3000;
 
 export function VoiceAssistantPage() {
     const [appState, setAppState] = useState<AppState>('idle');
@@ -25,25 +31,20 @@ export function VoiceAssistantPage() {
     const typewriterRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const processMessageRef = useRef<((text: string) => Promise<void>) | null>(null);
     const voiceEngineRef = useRef<VoiceEngineReturn | null>(null);
+    const playbackFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const maskSensitiveInfo = (text: string) => {
-        // Requirement: Mask PNR only after "PNR is " or "PNR: "
-        // This ensures the PNR itself is hidden while the rest of the sentence remains visible.
         const pnrIsRegex = /\b(pnr|booking|reference)\s*(?:is|:)\s*([A-Z0-9\s]{1,10})/gi;
 
         let masked = text.replace(pnrIsRegex, (match, _prefix, content) => {
             if (content.trim().length > 0) {
-                // Return prefix + "is " (or "is: ") + 6 stars
                 const prefixPart = match.substring(0, match.length - content.length);
                 return `${prefixPart}******`;
             }
             return match;
         });
 
-        // Also handle the 10-12 digit phone number separately
         masked = masked.replace(/\b(91)?\d{10}\b/g, (match) => '*'.repeat(match.length));
-
-        // Mask company/brand names (case-insensitive)
         masked = masked.replace(/brilyant/gi, '*****');
         masked = masked.replace(/outsrive/gi, '*****');
 
@@ -51,10 +52,7 @@ export function VoiceAssistantPage() {
     };
 
     const onVoiceResult = useCallback((text: string, isFinal: boolean) => {
-        if (isMuted) {
-            console.log("Speech ignored - muted");
-            return;
-        }
+        if (isMuted) return;
 
         if (text?.trim()) {
             setInputValue(maskSensitiveInfo(text));
@@ -89,11 +87,19 @@ export function VoiceAssistantPage() {
         }
     }, []);
 
+    const onVoiceTranscribing = useCallback(() => {
+        if (isCallActiveRef.current && !isProcessingRef.current) {
+            setOrbStatus('Processing...');
+            setAppState('processing');
+        }
+    }, []);
+
     const voiceEngine = useVoiceEngine({
         onResult: onVoiceResult,
         onStart: onVoiceStart,
         onEnd: onVoiceEnd,
         onError: onVoiceError,
+        onTranscribing: onVoiceTranscribing,
     });
 
     useEffect(() => {
@@ -103,17 +109,23 @@ export function VoiceAssistantPage() {
     useEffect(() => {
         return () => {
             if (typewriterRef.current) clearInterval(typewriterRef.current);
+            if (playbackFallbackRef.current) clearTimeout(playbackFallbackRef.current);
         };
     }, []);
 
     const generateSessionId = () => 'session_' + Date.now();
 
-    const typeWriter = (text: string, callback?: () => void) => {
+    /**
+     * Typewriter with a configurable per-character interval.
+     * When intervalMs is omitted it defaults to FALLBACK_CHAR_INTERVAL.
+     */
+    const typeWriter = useCallback((text: string, intervalMs?: number, callback?: () => void) => {
         if (typewriterRef.current) clearInterval(typewriterRef.current);
-        // Apply masking to the text before displaying
         const cleanText = maskSensitiveInfo(text.trim());
         setResponseText('');
         let i = 0;
+
+        const ms = intervalMs ?? FALLBACK_CHAR_INTERVAL;
 
         typewriterRef.current = setInterval(() => {
             if (i < cleanText.length) {
@@ -124,17 +136,56 @@ export function VoiceAssistantPage() {
                 if (typewriterRef.current) clearInterval(typewriterRef.current);
                 callback?.();
             }
-        }, 50);
-    };
+        }, ms);
+    }, []);
+
+    /**
+     * Build SpeakOptions that start the typewriter when audio playback begins.
+     * Derives per-character interval from audio duration so text and voice
+     * finish at approximately the same time.
+     * Includes a fallback timer in case onPlaybackStart never fires.
+     */
+    const buildSpeakOptions = useCallback((displayText: string): SpeakOptions => {
+        let started = false;
+
+        const startTypewriter = (audioDurationSec: number) => {
+            if (started) return;
+            started = true;
+            if (playbackFallbackRef.current) {
+                clearTimeout(playbackFallbackRef.current);
+                playbackFallbackRef.current = null;
+            }
+
+            const cleanLen = maskSensitiveInfo(displayText.trim()).length;
+            if (cleanLen === 0) return;
+
+            let interval = FALLBACK_CHAR_INTERVAL;
+            if (audioDurationSec > 0) {
+                const raw = (audioDurationSec * 1000) / cleanLen;
+                interval = Math.max(MIN_CHAR_INTERVAL, Math.min(MAX_CHAR_INTERVAL, raw));
+            }
+            typeWriter(displayText, interval);
+        };
+
+        // Safety net: if TTS fetch is slow or fails, show text after a timeout
+        playbackFallbackRef.current = setTimeout(() => {
+            startTypewriter(0);
+        }, PLAYBACK_START_FALLBACK_MS);
+
+        return { onPlaybackStart: startTypewriter };
+    }, [typeWriter]);
 
     const endCall = useCallback((statusMsg?: string) => {
         isCallActiveRef.current = false;
         isProcessingRef.current = false;
 
-        // Stop typewriter immediately
         if (typewriterRef.current) {
             clearInterval(typewriterRef.current);
             typewriterRef.current = null;
+        }
+        if (playbackFallbackRef.current) {
+            clearTimeout(playbackFallbackRef.current);
+            playbackFallbackRef.current = null;
         }
 
         setSessionId(null);
@@ -145,7 +196,7 @@ export function VoiceAssistantPage() {
         const finalMsg = statusMsg || 'Call ended';
         setOrbStatus(finalMsg);
         setResponseText(finalMsg);
-        setInputValue(''); // Also clear input value
+        setInputValue('');
 
         setTimeout(() => {
             if (!isCallActiveRef.current) {
@@ -168,13 +219,13 @@ export function VoiceAssistantPage() {
                 const displayText = typeof responseContent === 'string' ? responseContent : responseContent.text;
                 const speechText = typeof responseContent === 'string' ? responseContent : (responseContent.speech || responseContent.text);
 
-                typeWriter(displayText);
+                setResponseText('');
                 setInputValue('');
+                const speakOpts = buildSpeakOptions(displayText);
                 setOrbStatus('Speaking...');
                 setAppState('speaking');
-                await voiceEngineRef.current?.speak(speechText, 'female');
+                await voiceEngineRef.current?.speak(speechText, 'female', speakOpts);
 
-                // If call was ended while speaking, don't continue
                 if (!isCallActiveRef.current) return;
 
                 setAppState('active');
@@ -202,7 +253,7 @@ export function VoiceAssistantPage() {
                 voiceEngineRef.current?.startListening();
             }
         }
-    }, [sessionId, endCall]);
+    }, [sessionId, endCall, buildSpeakOptions]);
 
     useEffect(() => {
         processMessageRef.current = processMessage;
@@ -226,12 +277,12 @@ export function VoiceAssistantPage() {
             const displayText = typeof responseContent === 'string' ? responseContent : responseContent.text;
             const speechText = typeof responseContent === 'string' ? responseContent : (responseContent.speech || responseContent.text);
 
-            typeWriter(displayText);
+            setResponseText('');
+            const speakOpts = buildSpeakOptions(displayText);
             setOrbStatus('Speaking...');
             setAppState('speaking');
-            await voiceEngineRef.current?.speak(speechText, 'female');
+            await voiceEngineRef.current?.speak(speechText, 'female', speakOpts);
 
-            // If call was ended while speaking, don't continue
             if (!isCallActiveRef.current) return;
 
             setAppState('active');
@@ -244,11 +295,10 @@ export function VoiceAssistantPage() {
             console.error('Start error:', error);
             const fallback = "Hello, welcome to Brilyant Airlines. How may I help you?";
 
-            // Re-check call status before fallback
             if (!isCallActiveRef.current) return;
 
-            typeWriter(fallback);
-            await voiceEngineRef.current?.speak(fallback, 'female');
+            const speakOpts = buildSpeakOptions(fallback);
+            await voiceEngineRef.current?.speak(fallback, 'female', speakOpts);
 
             if (!isCallActiveRef.current) return;
 
@@ -258,7 +308,7 @@ export function VoiceAssistantPage() {
                 voiceEngineRef.current?.startListening();
             }
         }
-    }, []);
+    }, [buildSpeakOptions]);
 
     const toggleCall = useCallback(() => {
         if (isCallActiveRef.current) endCall();
