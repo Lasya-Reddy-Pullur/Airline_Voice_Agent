@@ -59,6 +59,8 @@ export function VoiceAssistantPage() {
         }
 
         if (isFinal && text.trim() && isCallActiveRef.current) {
+            setOrbStatus('Processing...');
+            setAppState('processing');
             processMessageRef.current?.(text.trim());
         } else if (!isFinal) {
             setOrbStatus('Listening...');
@@ -87,19 +89,11 @@ export function VoiceAssistantPage() {
         }
     }, []);
 
-    const onVoiceTranscribing = useCallback(() => {
-        if (isCallActiveRef.current && !isProcessingRef.current) {
-            setOrbStatus('Processing...');
-            setAppState('processing');
-        }
-    }, []);
-
     const voiceEngine = useVoiceEngine({
         onResult: onVoiceResult,
         onStart: onVoiceStart,
         onEnd: onVoiceEnd,
         onError: onVoiceError,
-        onTranscribing: onVoiceTranscribing,
     });
 
     useEffect(() => {

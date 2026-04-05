@@ -222,7 +222,14 @@ export function ResponseCard({ text, userInput }: ResponseCardProps) {
                                                     renderHighlighted={renderHighlightedText}
                                                     charDelay={35}
                                                 />
-                                            ) : msg.text}
+                                            ) : (
+                                                <TypewriterText
+                                                    key={msg.id}
+                                                    text={msg.text}
+                                                    renderHighlighted={(content) => <span>{content}</span>}
+                                                    charDelay={20}
+                                                />
+                                            )}
                                         </div>
                                     </motion.div>
                                 ))
